@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ACE-Step Music in the Browser — v001</title>
+<style>
+:root {
+    --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
+    --border:#30363d; --border-focus:#58a6ff;
+    --text-primary:#e6edf3; --text-secondary:#8b949e; --text-muted:#6e7681;
+    --accent-blue:#58a6ff; --accent-green:#3fb950; --accent-red:#f85149; --accent-orange:#d29922;
+    --font-mono:'SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
+    --font-ui:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    --radius:6px; --radius-lg:10px;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:var(--font-ui); background:var(--bg-base); color:var(--text-primary); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:16px; gap:12px; }
+.my-header, .my-panel { width:100%; max-width:1000px; }
+.my-header { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 0 8px; border-bottom:1px solid var(--border); }
+.my-header h1 { font-size:1.1rem; font-weight:600; font-family:var(--font-mono); letter-spacing:-0.02em; }
+.my-header span.my-ver { font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); margin-left:10px; }
+.my-pill { display:flex; align-items:center; gap:6px; font-size:0.75rem; font-family:var(--font-mono); padding:4px 10px; border-radius:20px; border:1px solid var(--border); background:var(--bg-panel); color:var(--text-secondary); }
+.my-dot { width:7px; height:7px; border-radius:50%; background:var(--text-muted); }
+.my-dot.online { background:var(--accent-green); box-shadow:0 0 6px var(--accent-green); }
+.my-dot.offline { background:var(--accent-red); }
+.my-dot.checking { background:var(--accent-orange); animation:my-pulse 1s infinite; }
+@keyframes my-pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+.my-panel { background:var(--bg-panel); border:1px solid var(--border); border-radius:var(--radius-lg); padding:14px; }
+.my-panel h2 { font-size:0.85rem; font-family:var(--font-mono); font-weight:600; margin-bottom:10px; }
+.my-row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px; }
+.my-field { display:flex; flex-direction:column; gap:4px; }
+.my-field-full { flex:1 1 100%; }
+label { font-size:0.72rem; font-family:var(--font-mono); color:var(--text-secondary); }
+input[type=text], input[type=number], select, textarea { background:var(--bg-input); color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius); padding:7px 9px; font-family:var(--font-mono); font-size:0.8rem; }
+input:focus, select:focus, textarea:focus { outline:none; border-color:var(--border-focus); }
+textarea { width:100%; resize:vertical; }
+input[type=number] { width:110px; }
+.my-btn { padding:7px 14px; border-radius:var(--radius); border:1px solid var(--border); font-family:var(--font-mono); font-size:0.78rem; cursor:pointer; background:transparent; color:var(--text-secondary); text-decoration:none; display:inline-block; }
+.my-btn:hover:not(:disabled) { border-color:var(--border-focus); color:var(--text-primary); }
+.my-btn:disabled { opacity:0.4; cursor:not-allowed; }
+.my-btn-primary { background:var(--accent-blue); color:#000; border-color:var(--accent-blue); font-weight:700; }
+.my-btn-primary:hover:not(:disabled) { color:#000; filter:brightness(1.1); }
+.my-btn-green { color:var(--accent-green); }
+.my-btn-danger { color:var(--accent-red); }
+.my-btn-sm { padding:4px 10px; font-size:0.72rem; }
+.my-bar-wrap { height:4px; background:var(--bg-hover); border-radius:2px; overflow:hidden; margin:6px 0; }
+.my-bar { height:100%; width:0%; background:var(--accent-blue); transition:width 0.15s; }
+.my-status { font-family:var(--font-mono); font-size:0.72rem; color:var(--text-secondary); min-height:1.1em; margin-top:4px; }
+.my-note { font-family:var(--font-mono); font-size:0.68rem; color:var(--text-muted); line-height:1.5; margin-top:4px; }
+.my-help summary { cursor:pointer; font-family:var(--font-mono); font-size:0.75rem; color:var(--accent-blue); margin-bottom:8px; }
+.my-help-body { font-size:0.8rem; line-height:1.55; color:var(--text-secondary); padding:6px 4px 10px; }
+.my-help-body h4 { color:var(--text-primary); margin:10px 0 4px; font-size:0.8rem; }
+.my-help-body ol, .my-help-body ul { padding-left:20px; }
+.my-help-body code, .my-ex { font-family:var(--font-mono); background:var(--bg-input); padding:1px 5px; border-radius:4px; font-size:0.75rem; }
+.my-ex { display:block; padding:6px 8px; margin:6px 0; white-space:pre-wrap; }
+.my-song { border:1px solid var(--border); border-radius:var(--radius); padding:10px; margin-top:10px; background:var(--bg-input); }
+.my-song-title { font-family:var(--font-mono); font-size:0.72rem; color:var(--text-secondary); margin-bottom:6px; word-break:break-word; }
+.my-song audio { width:100%; margin-bottom:6px; }
+</style>
+</head>
+<body>
+
+<div class="my-header">
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v001</span></div>
+    <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
+</div>
+
+<div class="my-panel">
+    <details class="my-help"><summary>ℹ Help: first song, tips and requirements</summary>
+        <div class="my-help-body">
+            <h4>Make your first song</h4>
+            <ol>
+                <li>Click <b>Load model</b>. The first time it downloads about 10.9 GB, then your browser keeps it for next time.</li>
+                <li>Leave the style and lyrics as they are and click <b>Generate song</b>.</li>
+                <li>Play the song, or click <b>Download WAV</b>. Change the words and try again.</li>
+            </ol>
+            <h4>Style prompt</h4>
+            <ul>
+                <li>Describe the genre, instruments, mood and the singer's voice, for example <code>Intimate indie folk ballad, fingerpicked acoustic guitar, warm male vocals</code>.</li>
+                <li>BPM and Key are optional. Leave BPM empty and Key on Auto to let the model choose.</li>
+            </ul>
+            <h4>Lyrics</h4>
+            <ul>
+                <li>This page does not write lyrics. Type them, or paste them from your own AI chat page.</li>
+                <li>Put a tag on its own line before each part: <code>[Verse]</code>, <code>[Chorus]</code>, <code>[Bridge]</code>. Use short lines.</li>
+                <li>Set <b>Vocal language</b> to match the language of the lyrics.</li>
+                <li>Leave the lyrics empty to try a song without words. Results can vary.</li>
+            </ul>
+            <h4>Speed, memory and browsers</h4>
+            <ul>
+                <li>Use Chrome or Edge with WebGPU. Open the page from https or localhost, not from a file on disk.</li>
+                <li>For faster generation, open <code>chrome://flags/#enable-unsafe-webgpu</code>, enable it and relaunch the browser.</li>
+                <li>A short song (30 seconds) is much faster than a long one. Start short.</li>
+                <li>If the GPU runs out of memory, tick <b>Low GPU memory</b> before loading. It is slower but uses less memory.</li>
+                <li>Close other tabs that use the GPU (for example a chat with a local AI model) before loading this model.</li>
+            </ul>
+        </div>
+    </details>
+
+    <h2>1 · Load the music model</h2>
+    <div class="my-row">
+        <div class="my-field my-field-full">
+            <label>Model (Diffusers.js, ACE-Step 1.5 XL Turbo, about 10.9 GB, MIT license)</label>
+            <div class="my-note" id="myModelName" style="margin:0;color:var(--text-primary);font-size:0.78rem;"></div>
+        </div>
+        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="myLowMem" onchange="mySave()"> Low GPU memory (set before loading)</label>
+        <button class="my-btn my-btn-primary" id="myLoadBtn" onclick="myLoadModel()">⚙ Load model</button>
+        <button class="my-btn" id="myUnloadBtn" onclick="myUnloadModel()" disabled>Unload model</button>
+    </div>
+    <div class="my-bar-wrap"><div class="my-bar" id="myLoadBar"></div></div>
+    <div class="my-status" id="myLoadStatus">Not loaded.</div>
+    <div class="my-note">Your lyrics and songs stay on this computer. Nothing is sent to a server.</div>
+</div>
+
+<div class="my-panel">
+    <h2>2 · Describe the song</h2>
+    <div class="my-field my-field-full" style="margin-bottom:10px;">
+        <label for="myPrompt">Style prompt</label>
+        <textarea id="myPrompt" rows="3" oninput="mySave()"></textarea>
+    </div>
+    <div class="my-field my-field-full" style="margin-bottom:10px;">
+        <label for="myLyrics">Lyrics (use [Verse] and [Chorus] tags)</label>
+        <textarea id="myLyrics" rows="8" oninput="mySave()"></textarea>
+    </div>
+    <div class="my-row">
+        <div class="my-field"><label for="myDuration">Length (seconds)</label><input type="number" id="myDuration" min="10" max="240" oninput="mySave()"></div>
+        <div class="my-field"><label for="myBpm">BPM (optional)</label><input type="number" id="myBpm" min="40" max="220" oninput="mySave()"></div>
+        <div class="my-field"><label for="myKey">Key</label><select id="myKey" onchange="mySave()"></select></div>
+        <div class="my-field"><label for="myLang">Vocal language</label>
+            <select id="myLang" onchange="mySave()">
+                <option value="en">English</option><option value="zh">Chinese</option><option value="ja">Japanese</option>
+                <option value="ko">Korean</option><option value="fr">French</option><option value="de">German</option><option value="es">Spanish</option>
+            </select></div>
+        <div class="my-field"><label for="mySeed">Seed</label><input type="number" id="mySeed" min="0" oninput="mySave()"></div>
+        <button class="my-btn my-btn-sm" onclick="myRandomSeed()">Random seed</button>
+    </div>
+    <div class="my-row">
+        <button class="my-btn my-btn-primary" id="myGenBtn" onclick="myGenerate()" disabled>♪ Generate song</button>
+        <button class="my-btn my-btn-danger" id="myStopBtn" onclick="myStop()" disabled>■ Stop</button>
+    </div>
+    <div class="my-status" id="myGenStatus">Load the model first.</div>
+</div>
+
+<div class="my-panel">
+    <h2>3 · Your songs (this session)</h2>
+    <div id="mySongs"><div class="my-note">No songs yet.</div></div>
+</div>
+
+<script type="module">
+    const MY_LIB_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1';
+    const MY_MODEL_ID = 'ACE-Music/acestep-v15-xl-turbo-diffusers';
+    const MY_KEY = 'myMusicV001';
+    const MY_FIELDS = ['myPrompt', 'myLyrics', 'myDuration', 'myBpm', 'myKey', 'myLang', 'mySeed'];
+    const MY_DEFAULTS = {
+        myPrompt: 'Upbeat synth-pop, punchy drums, bright female vocals, catchy hook',
+        myLyrics: '[Verse]\nCity lights are humming low\nEvery window starts to glow\n\n[Chorus]\nWe run until the morning comes',
+        myDuration: '30', myBpm: '118', myKey: 'A minor', myLang: 'en', mySeed: '42'
+    };
+
+    let myLib = null;
+    let myPipe = null;
+    let myBusy = false;
+    let myAbort = null;
+    let mySongCount = 0;
+    let myLoadParts = {};
+
+    const myEl = (myId) => document.getElementById(myId);
+    const myEsc = (myText) => String(myText).replace(/[&<>"]/g, (myC) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[myC]));
+    const mySetPill = (myState, myText) => { myEl('myDot').className = 'my-dot ' + myState; myEl('myPillText').textContent = myText; };
+    const mySetButtons = () => {
+        myEl('myLoadBtn').disabled = myBusy || !!myPipe;
+        myEl('myUnloadBtn').disabled = myBusy || !myPipe;
+        myEl('myGenBtn').disabled = myBusy || !myPipe;
+        myEl('myStopBtn').disabled = !(myBusy && myPipe);
+    };
+
+    window.mySave = () => {
+        const myData = {};
+        MY_FIELDS.forEach((myId) => { myData[myId] = myEl(myId).value; });
+        myData.myLowMem = myEl('myLowMem').checked;
+        try { localStorage.setItem(MY_KEY, JSON.stringify(myData)); } catch (myErr) {}
+    };
+
+    const myRestore = () => {
+        let mySaved = {};
+        try { mySaved = JSON.parse(localStorage.getItem(MY_KEY) || '{}'); } catch (myErr) {}
+        MY_FIELDS.forEach((myId) => { myEl(myId).value = mySaved[myId] !== undefined ? mySaved[myId] : MY_DEFAULTS[myId]; });
+        myEl('myLowMem').checked = !!mySaved.myLowMem;
+    };
+
+    const myFillKeys = () => {
+        const myNotes = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
+        let myHtml = '<option value="">Auto</option>';
+        myNotes.forEach((myN) => { myHtml += '<option>' + myN + ' major</option><option>' + myN + ' minor</option>'; });
+        myEl('myKey').innerHTML = myHtml;
+    };
+
+    window.myRandomSeed = () => { myEl('mySeed').value = Math.floor(Math.random() * 1000000); window.mySave(); };
+
+    const myOnLoadProgress = (myInfo) => {
+        if (!myInfo || myInfo.loaded === undefined || !myInfo.total) return;
+        myLoadParts[myInfo.component] = { loaded: myInfo.loaded, total: myInfo.total };
+        let myLoaded = 0, myTotal = 0;
+        Object.values(myLoadParts).forEach((myP) => { myLoaded += myP.loaded; myTotal += myP.total; });
+        myEl('myLoadBar').style.width = (100 * myLoaded / myTotal).toFixed(1) + '%';
+        myEl('myLoadStatus').textContent = 'Downloading ' + (myLoaded / 1e9).toFixed(2) + ' of about ' + (myTotal / 1e9).toFixed(2) + ' GB so far (' + myInfo.component + ')' + (myInfo.fromCache ? ' from cache' : '');
+    };
+
+    window.myLoadModel = async () => {
+        if (myPipe || myBusy) return;
+        myBusy = true; mySetButtons();
+        myLoadParts = {};
+        try {
+            mySetPill('checking', 'Loading...');
+            myEl('myLoadStatus').textContent = 'Loading the Diffusers.js library...';
+            myLib = await import(MY_LIB_URL);
+            const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
+            if (!myCheck.ok) throw new Error(myCheck.reason);
+            myEl('myLoadStatus').textContent = 'Loading the model...';
+            myPipe = await myLib.AceStepPipeline.from_pretrained(MY_MODEL_ID, { progress_callback: myOnLoadProgress });
+            if (myEl('myLowMem').checked) myPipe.enable_model_cpu_offload();
+            myEl('myLoadBar').style.width = '100%';
+            myEl('myLoadStatus').textContent = 'Model ready. Some weights may keep downloading during the first song.';
+            myEl('myGenStatus').textContent = 'Ready. Click Generate song.';
+            mySetPill('online', 'Model ready');
+        } catch (myErr) {
+            myPipe = null;
+            mySetPill('offline', 'Error');
+            myEl('myLoadStatus').textContent = 'Error: ' + myErr.message;
+        }
+        myBusy = false; mySetButtons();
+    };
+
+    window.myUnloadModel = async () => {
+        if (!myPipe || myBusy) return;
+        try { await myPipe.dispose(); } catch (myErr) {}
+        myPipe = null;
+        myEl('myLoadBar').style.width = '0%';
+        myEl('myLoadStatus').textContent = 'Not loaded. GPU memory freed.';
+        myEl('myGenStatus').textContent = 'Load the model first.';
+        mySetPill('', 'Model not loaded');
+        mySetButtons();
+    };
+
+    window.myStop = () => { if (myAbort) myAbort.abort(); };
+
+    window.myGenerate = async () => {
+        if (!myPipe || myBusy) return;
+        myBusy = true; myAbort = new AbortController(); mySetButtons();
+        mySetPill('checking', 'Generating...');
+        const myStart = performance.now();
+        try {
+            const mySeed = Number(myEl('mySeed').value) || 0;
+            const myOptions = {
+                prompt: myEl('myPrompt').value,
+                lyrics: myEl('myLyrics').value,
+                audio_duration: Number(myEl('myDuration').value) || 30,
+                vocal_language: myEl('myLang').value,
+                generator: new myLib.Generator().manual_seed(mySeed),
+                signal: myAbort.signal,
+                progress_callback: (myStage, myStep, myTotal) => {
+                    myEl('myGenStatus').textContent = (myStage === 'denoise' && myStep !== undefined) ? 'Composing: step ' + myStep + ' of ' + myTotal : 'Stage: ' + myStage;
+                }
+            };
+            if (myEl('myBpm').value) myOptions.bpm = Number(myEl('myBpm').value);
+            if (myEl('myKey').value) myOptions.keyscale = myEl('myKey').value;
+            const { audios } = await myPipe(myOptions);
+            const mySeconds = ((performance.now() - myStart) / 1000).toFixed(1);
+            myAddSong(audios[0].toBlob(), mySeed, mySeconds);
+            myEl('myGenStatus').textContent = 'Done in ' + mySeconds + ' seconds.';
+            mySetPill('online', 'Model ready');
+        } catch (myErr) {
+            const myStopped = myAbort.signal.aborted;
+            myEl('myGenStatus').textContent = myStopped ? 'Stopped.' : 'Error: ' + myErr.message;
+            mySetPill(myStopped ? 'online' : 'offline', myStopped ? 'Model ready' : 'Error');
+        }
+        myBusy = false; myAbort = null; mySetButtons();
+    };
+
+    const myAddSong = (myBlob, mySeed, mySeconds) => {
+        mySongCount++;
+        const myUrl = URL.createObjectURL(myBlob);
+        const myTitle = 'Song ' + mySongCount + ' — ' + myEl('myDuration').value + ' s, seed ' + mySeed + ', made in ' + mySeconds + ' s — ' + myEl('myPrompt').value;
+        const myHtml = '<div class="my-song"><div class="my-song-title">' + myEsc(myTitle) + '</div>'
+            + '<audio controls src="' + myUrl + '"></audio>'
+            + '<a class="my-btn my-btn-green my-btn-sm" href="' + myUrl + '" download="song-' + mySongCount + '-seed-' + mySeed + '.wav">Download WAV</a></div>';
+        const myBox = myEl('mySongs');
+        if (mySongCount === 1) myBox.innerHTML = '';
+        myBox.insertAdjacentHTML('afterbegin', myHtml);
+    };
+
+    const myInit = () => {
+        myFillKeys();
+        myRestore();
+        myEl('myModelName').textContent = MY_MODEL_ID;
+        mySetButtons();
+        if (!navigator.gpu) {
+            mySetPill('offline', 'No WebGPU');
+            myEl('myLoadStatus').textContent = 'This browser has no WebGPU. Try a recent Chrome or Edge.';
+            myEl('myLoadBtn').disabled = true;
+        } else {
+            mySetPill('', 'Model not loaded');
+        }
+    };
+    myInit();
+</script>
+</body>
+</html>
