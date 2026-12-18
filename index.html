@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v001</title>
+<title>ACE-Step Music in the Browser — v002</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -57,12 +57,18 @@ input[type=number] { width:110px; }
 .my-song { border:1px solid var(--border); border-radius:var(--radius); padding:10px; margin-top:10px; background:var(--bg-input); }
 .my-song-title { font-family:var(--font-mono); font-size:0.72rem; color:var(--text-secondary); margin-bottom:6px; word-break:break-word; }
 .my-song audio { width:100%; margin-bottom:6px; }
+.my-log { max-height:240px; overflow:auto; background:var(--bg-input); border:1px solid var(--border); border-radius:var(--radius); padding:8px; font-family:var(--font-mono); font-size:0.68rem; line-height:1.5; word-break:break-all; min-height:40px; }
+.my-bad { color:var(--accent-red); }
+.my-good { color:var(--accent-green); }
+.my-table { width:100%; border-collapse:collapse; font-family:var(--font-mono); font-size:0.7rem; }
+.my-table th, .my-table td { border-bottom:1px solid var(--border); padding:4px 6px; text-align:left; }
+.my-table th { color:var(--text-secondary); font-weight:600; }
 </style>
 </head>
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v001</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v002</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -86,6 +92,13 @@ input[type=number] { width:110px; }
                 <li>Put a tag on its own line before each part: <code>[Verse]</code>, <code>[Chorus]</code>, <code>[Bridge]</code>. Use short lines.</li>
                 <li>Set <b>Vocal language</b> to match the language of the lyrics.</li>
                 <li>Leave the lyrics empty to try a song without words. Results can vary.</li>
+            </ul>
+            <h4>If you see ERR_CACHE_OPERATION_NOT_SUPPORTED</h4>
+            <ul>
+                <li>This is a known Chrome cache bug that can hit large downloads that resume in pieces. It may show up while the first song downloads extra weight files.</li>
+                <li>Click <b>Generate song</b> again. Finished parts stay cached and the download continues.</li>
+                <li>Tick <b>Bypass Chrome's HTTP cache</b> next to the Generate button and try again. A quick test without it: open DevTools (F12), go to Network and tick <b>Disable cache</b>, keep DevTools open, reload and retry.</li>
+                <li>Still stuck? Clear the site data (DevTools, Application, Storage, Clear site data), leave Incognito, free disk space, and read the red lines in the download log.</li>
             </ul>
             <h4>Speed, memory and browsers</h4>
             <ul>
@@ -139,11 +152,22 @@ input[type=number] { width:110px; }
         <button class="my-btn my-btn-primary" id="myGenBtn" onclick="myGenerate()" disabled>♪ Generate song</button>
         <button class="my-btn my-btn-danger" id="myStopBtn" onclick="myStop()" disabled>■ Stop</button>
     </div>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myNoHttpCache" onchange="mySave()"> Bypass Chrome's HTTP cache for downloads (try this if you see ERR_CACHE_OPERATION_NOT_SUPPORTED)</label>
     <div class="my-status" id="myGenStatus">Load the model first.</div>
 </div>
 
 <div class="my-panel">
-    <h2>3 · Your songs (this session)</h2>
+    <h2>3 · Downloads and log</h2>
+    <div class="my-status" id="myDlStatus">No downloads yet.</div>
+    <div class="my-status" id="myStorage"></div>
+    <table class="my-table" style="margin-top:8px;"><thead><tr><th>Component</th><th>Phase</th><th>Size</th><th>Done</th><th>Source</th></tr></thead><tbody id="myPartsBody"></tbody></table>
+    <div class="my-row" style="margin:10px 0 6px;"><button class="my-btn my-btn-sm" onclick="myCopyLog()">Copy log</button><button class="my-btn my-btn-sm" onclick="myClearLog()">Clear log</button></div>
+    <div class="my-log" id="myLogBox"></div>
+    <div class="my-note">Each file the page asks for is listed here. Status 200 or 206 is good. Red is a failure. If the log stays empty while files download, the library is fetching from a worker, so use DevTools, Network instead.</div>
+</div>
+
+<div class="my-panel">
+    <h2>4 · Your songs (this session)</h2>
     <div id="mySongs"><div class="my-note">No songs yet.</div></div>
 </div>
 
@@ -167,6 +191,58 @@ input[type=number] { width:110px; }
 
     const myEl = (myId) => document.getElementById(myId);
     const myEsc = (myText) => String(myText).replace(/[&<>"]/g, (myC) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[myC]));
+    const myLog = (myText, myClass) => {
+        const myBox = myEl('myLogBox');
+        myBox.insertAdjacentHTML('beforeend', '<div class="' + (myClass || '') + '">' + new Date().toLocaleTimeString() + ' ' + myEsc(myText) + '</div>');
+        while (myBox.children.length > 300) myBox.removeChild(myBox.firstChild);
+        myBox.scrollTop = myBox.scrollHeight;
+    };
+    const myShortUrl = (myUrl) => {
+        try { const myU = new URL(myUrl, location.href); return myU.host + '/.../' + myU.pathname.split('/').slice(-2).join('/'); } catch (myErr) { return String(myUrl).slice(0, 90); }
+    };
+    const myOrigFetch = window.fetch.bind(window);
+    window.fetch = async (myInput, myInit) => {
+        const myUrl = (typeof myInput === 'string') ? myInput : (myInput.url || String(myInput));
+        const myHeaders = new Headers((myInit && myInit.headers) || (myInput && myInput.headers) || {});
+        const myRange = myHeaders.get('range') ? ' [' + myHeaders.get('range') + ']' : '';
+        const myBypass = /huggingface\.co|hf\.co/.test(myUrl) && myEl('myNoHttpCache').checked;
+        const myNewInit = myBypass ? Object.assign({}, myInit, { cache: 'no-store' }) : myInit;
+        try {
+            const myRes = await myOrigFetch(myInput, myNewInit);
+            const myLen = myRes.headers.get('content-length');
+            myLog(myRes.status + ' ' + myShortUrl(myUrl) + myRange + (myLen ? ' ' + (myLen / 1e6).toFixed(1) + ' MB' : '') + (myBypass ? ' (no-store)' : ''), myRes.ok ? 'my-good' : 'my-bad');
+            return myRes;
+        } catch (myErr) {
+            myLog('FAILED ' + myShortUrl(myUrl) + myRange + ' : ' + myErr.message, 'my-bad');
+            throw myErr;
+        }
+    };
+    window.addEventListener('unhandledrejection', (myE) => myLog('Unhandled error: ' + ((myE.reason && myE.reason.message) || myE.reason), 'my-bad'));
+    window.addEventListener('error', (myE) => myLog('Page error: ' + myE.message, 'my-bad'));
+
+    let myParts = {};
+    const myUpdateParts = (myInfo) => {
+        const myName = myInfo.component || 'model';
+        const myPart = myParts[myName] || (myParts[myName] = {});
+        Object.assign(myPart, { phase: myInfo.phase, loaded: myInfo.loaded, total: myInfo.total, fromCache: myInfo.fromCache });
+        if (myPart.total && myPart.loaded >= myPart.total && !myPart.done) { myPart.done = true; myLog('Finished ' + myName + ' (' + (myPart.total / 1e6).toFixed(0) + ' MB)', 'my-good'); }
+        let myRows = '';
+        Object.keys(myParts).forEach((myK) => {
+            const myP = myParts[myK];
+            const myMb = (myP.loaded !== undefined ? (myP.loaded / 1e6).toFixed(0) : '?') + ' / ' + (myP.total ? (myP.total / 1e6).toFixed(0) : '?') + ' MB';
+            myRows += '<tr><td>' + myEsc(myK) + '</td><td>' + myEsc(myP.phase || '') + '</td><td>' + myMb + '</td><td>' + (myP.total ? (100 * myP.loaded / myP.total).toFixed(0) + '%' : '') + '</td><td>' + (myP.fromCache ? 'cache' : 'network') + '</td></tr>';
+        });
+        myEl('myPartsBody').innerHTML = myRows;
+        myEl('myDlStatus').textContent = 'Latest: ' + myName + ' ' + (myPart.phase || '') + ' ' + (myPart.loaded !== undefined ? (myPart.loaded / 1e6).toFixed(0) + ' MB' : '');
+    };
+    const myShowStorage = async () => {
+        if (!navigator.storage || !navigator.storage.estimate) return;
+        const myE = await navigator.storage.estimate();
+        myEl('myStorage').textContent = 'Browser storage: ' + (myE.usage / 1e9).toFixed(1) + ' GB used, ' + ((myE.quota - myE.usage) / 1e9).toFixed(1) + ' GB free. A first download needs about 11 GB free.';
+    };
+    window.myCopyLog = () => { navigator.clipboard.writeText(myEl('myLogBox').innerText); };
+    window.myClearLog = () => { myEl('myLogBox').innerHTML = ''; };
+
     const mySetPill = (myState, myText) => { myEl('myDot').className = 'my-dot ' + myState; myEl('myPillText').textContent = myText; };
     const mySetButtons = () => {
         myEl('myLoadBtn').disabled = myBusy || !!myPipe;
@@ -179,6 +255,7 @@ input[type=number] { width:110px; }
         const myData = {};
         MY_FIELDS.forEach((myId) => { myData[myId] = myEl(myId).value; });
         myData.myLowMem = myEl('myLowMem').checked;
+        myData.myNoHttpCache = myEl('myNoHttpCache').checked;
         try { localStorage.setItem(MY_KEY, JSON.stringify(myData)); } catch (myErr) {}
     };
 
@@ -187,6 +264,7 @@ input[type=number] { width:110px; }
         try { mySaved = JSON.parse(localStorage.getItem(MY_KEY) || '{}'); } catch (myErr) {}
         MY_FIELDS.forEach((myId) => { myEl(myId).value = mySaved[myId] !== undefined ? mySaved[myId] : MY_DEFAULTS[myId]; });
         myEl('myLowMem').checked = !!mySaved.myLowMem;
+        myEl('myNoHttpCache').checked = !!mySaved.myNoHttpCache;
     };
 
     const myFillKeys = () => {
@@ -199,6 +277,7 @@ input[type=number] { width:110px; }
     window.myRandomSeed = () => { myEl('mySeed').value = Math.floor(Math.random() * 1000000); window.mySave(); };
 
     const myOnLoadProgress = (myInfo) => {
+        if (myInfo) myUpdateParts(myInfo);
         if (!myInfo || myInfo.loaded === undefined || !myInfo.total) return;
         myLoadParts[myInfo.component] = { loaded: myInfo.loaded, total: myInfo.total };
         let myLoaded = 0, myTotal = 0;
@@ -211,6 +290,8 @@ input[type=number] { width:110px; }
         if (myPipe || myBusy) return;
         myBusy = true; mySetButtons();
         myLoadParts = {};
+        myParts = {};
+        myLog('Loading model ' + MY_MODEL_ID);
         try {
             mySetPill('checking', 'Loading...');
             myEl('myLoadStatus').textContent = 'Loading the Diffusers.js library...';
@@ -250,6 +331,8 @@ input[type=number] { width:110px; }
         myBusy = true; myAbort = new AbortController(); mySetButtons();
         mySetPill('checking', 'Generating...');
         const myStart = performance.now();
+        let myLastStage = '';
+        myLog('Generate started: ' + myEl('myDuration').value + ' s, seed ' + myEl('mySeed').value);
         try {
             const mySeed = Number(myEl('mySeed').value) || 0;
             const myOptions = {
@@ -260,6 +343,7 @@ input[type=number] { width:110px; }
                 generator: new myLib.Generator().manual_seed(mySeed),
                 signal: myAbort.signal,
                 progress_callback: (myStage, myStep, myTotal) => {
+                    if (myStage !== myLastStage) { myLastStage = myStage; myLog('Stage: ' + myStage); }
                     myEl('myGenStatus').textContent = (myStage === 'denoise' && myStep !== undefined) ? 'Composing: step ' + myStep + ' of ' + myTotal : 'Stage: ' + myStage;
                 }
             };
@@ -272,10 +356,11 @@ input[type=number] { width:110px; }
             mySetPill('online', 'Model ready');
         } catch (myErr) {
             const myStopped = myAbort.signal.aborted;
-            myEl('myGenStatus').textContent = myStopped ? 'Stopped.' : 'Error: ' + myErr.message;
+            if (!myStopped) { console.error(myErr); myLog('Generate error: ' + myErr.message, 'my-bad'); }
+            myEl('myGenStatus').textContent = myStopped ? 'Stopped.' : 'Error: ' + myErr.message + ' (see the log below; click Generate song again to resume the download)';
             mySetPill(myStopped ? 'online' : 'offline', myStopped ? 'Model ready' : 'Error');
         }
-        myBusy = false; myAbort = null; mySetButtons();
+        myBusy = false; myAbort = null; mySetButtons(); myShowStorage();
     };
 
     const myAddSong = (myBlob, mySeed, mySeconds) => {
@@ -294,6 +379,7 @@ input[type=number] { width:110px; }
         myFillKeys();
         myRestore();
         myEl('myModelName').textContent = MY_MODEL_ID;
+        myShowStorage();
         mySetButtons();
         if (!navigator.gpu) {
             mySetPill('offline', 'No WebGPU');
