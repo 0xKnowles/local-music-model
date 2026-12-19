@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v004</title>
+<title>ACE-Step Music in the Browser — v005</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -68,7 +68,7 @@ input[type=number] { width:110px; }
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v004</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v005</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -110,12 +110,18 @@ input[type=number] { width:110px; }
             <ul>
                 <li>Use the Browser storage panel at the bottom. Refresh the list, unload the model, then delete what you no longer need. Deleting only affects this page's address, and the model downloads again next time.</li>
             </ul>
+            <h4>GPU memory modes (new in v005)</h4>
+            <ul>
+                <li><b>Low memory</b> (default): the model is first stored in the browser's database (IndexedDB), so <b>Load model</b> does all the downloading. Generating then moves one part at a time to the GPU, with no more downloads. It needs about 12 GB of free browser space.</li>
+                <li><b>Medium</b>: the same storage, but parts stay on the GPU once used. <b>Normal</b>: everything streams straight to the GPU. It is fastest, but the whole model must fit and the weights may be fetched again later.</li>
+                <li>Compare with the official demo at <code>huggingface.co/spaces/webgpu-kernels/diffusers.js</code>. If it fails there too, the cause is the browser or the GPU.</li>
+            </ul>
             <h4>Speed, memory and browsers</h4>
             <ul>
                 <li>Use Chrome or Edge with WebGPU. Open the page from https or localhost, not from a file on disk.</li>
                 <li>For faster generation, open <code>chrome://flags/#enable-unsafe-webgpu</code>, enable it and relaunch the browser.</li>
                 <li>A short song (30 seconds) is much faster than a long one. Start short.</li>
-                <li>If the GPU runs out of memory, tick <b>Low GPU memory</b> before loading. It is slower but uses less memory.</li>
+                <li>If the GPU runs out of memory, choose the Low memory mode before loading. It is slower but uses much less GPU memory.</li>
                 <li>Close other tabs that use the GPU (for example a chat with a local AI model) before loading this model.</li>
                 <li>On a school network, allow <code>huggingface.co</code> and <code>cdn.jsdelivr.net</code>. The library loads its GPU kernels from the Hugging Face Hub as well as the weights.</li>
                 <li><b>Check my computer</b> tests WebGPU support without downloading the model. <b>Cancel download</b> stops a download, and finished parts stay cached.</li>
@@ -129,7 +135,7 @@ input[type=number] { width:110px; }
             <label>Model (Diffusers.js, ACE-Step 1.5 XL Turbo, about 10.9 GB, MIT license)</label>
             <div class="my-note" id="myModelName" style="margin:0;color:var(--text-primary);font-size:0.78rem;"></div>
         </div>
-        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="myLowMem" onchange="mySave()"> Low GPU memory (set before loading)</label>
+        <div class="my-field"><label for="myMode">GPU memory mode (set before loading)</label><select id="myMode" onchange="mySave()"><option value="offload">Low memory: stored in the browser, one part on the GPU at a time (slower, safest)</option><option value="cpu">Medium: stored in the browser, parts stay on the GPU once used</option><option value="gpu">Normal: everything on the GPU (fastest, needs lots of GPU memory)</option></select></div>
         <button class="my-btn" onclick="myCheckComputer()">Check my computer</button>
         <button class="my-btn my-btn-primary" id="myLoadBtn" onclick="myLoadModel()">⚙ Load model</button>
         <button class="my-btn" id="myUnloadBtn" onclick="myUnloadModel()" disabled>Unload model</button>
@@ -178,6 +184,7 @@ input[type=number] { width:110px; }
     <h2>3 · Downloads and log</h2>
     <div class="my-status" id="myDlStatus">No downloads yet.</div>
     <div class="my-status" id="myStorage"></div>
+    <div class="my-status" id="myGpuMem"></div>
     <table class="my-table" style="margin-top:8px;"><thead><tr><th>Component</th><th>Phase</th><th>Size</th><th>Done</th><th>Source</th></tr></thead><tbody id="myPartsBody"></tbody></table>
     <div class="my-row" style="margin:10px 0 6px;"><button class="my-btn my-btn-sm" onclick="myCopyLog()">Copy log</button><button class="my-btn my-btn-sm" onclick="myClearLog()">Clear log</button></div>
     <div class="my-log" id="myLogBox"></div>
@@ -203,6 +210,7 @@ input[type=number] { width:110px; }
     const MY_LIB_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1';
     const MY_MODEL_ID = 'ACE-Music/acestep-v15-xl-turbo-diffusers';
     const MY_KEY = 'myMusicV001';
+    const MY_NEED_BYTES = 11.5e9;
     const MY_FIELDS = ['myPrompt', 'myLyrics', 'myDuration', 'myBpm', 'myKey', 'myLang', 'mySeed', 'myRetries', 'myTimeSig'];
     const MY_DEFAULTS = {
         myPrompt: 'Upbeat synth-pop, punchy drums, bright female vocals, catchy hook',
@@ -250,10 +258,13 @@ input[type=number] { width:110px; }
     window.addEventListener('error', (myE) => myLog('Page error: ' + myE.message, 'my-bad'));
 
     let myParts = {};
+    let myGenerating = false;
     const myUpdateParts = (myInfo) => {
         const myName = myInfo.component || 'model';
         const myPart = myParts[myName] || (myParts[myName] = {});
+        if (myInfo.phase !== myPart.phase) myLog(myName + ': ' + myInfo.phase + (myGenerating ? ' (during generation)' : ''));
         Object.assign(myPart, { phase: myInfo.phase, loaded: myInfo.loaded, total: myInfo.total, fromCache: myInfo.fromCache });
+        if (myInfo.gpuLiveBytes !== undefined) myEl('myGpuMem').textContent = 'GPU memory in use: ' + (myInfo.gpuLiveBytes / 1e9).toFixed(2) + ' GB' + (myInfo.gpuPeakBytes !== undefined ? ', peak ' + (myInfo.gpuPeakBytes / 1e9).toFixed(2) + ' GB' : '');
         if (myPart.total && myPart.loaded >= myPart.total && !myPart.done) { myPart.done = true; myLog('Finished ' + myName + ' (' + (myPart.total / 1e6).toFixed(0) + ' MB)', 'my-good'); }
         let myRows = '';
         Object.keys(myParts).forEach((myK) => {
@@ -273,10 +284,10 @@ input[type=number] { width:110px; }
     window.myClearLog = () => { myEl('myLogBox').innerHTML = ''; };
 
     window.mySafeSettings = () => {
-        myEl('myLowMem').checked = true; myEl('myNoHttpCache').checked = true;
+        myEl('myMode').value = 'offload'; myEl('myNoHttpCache').checked = true;
         myEl('myDuration').value = 30; myEl('myRetries').value = 2;
         window.mySave();
-        myEl('myGenStatus').textContent = 'Safe settings applied.' + (myPipe ? ' Unload and reload the model so Low GPU memory takes effect.' : '');
+        myEl('myGenStatus').textContent = 'Safe settings applied.' + (myPipe ? ' Unload and reload the model so the memory mode takes effect.' : '');
     };
     const myShowGpu = async () => {
         if (!navigator.gpu) return;
@@ -360,6 +371,16 @@ input[type=number] { width:110px; }
         } catch (myErr) { myEl('myLoadStatus').textContent = 'Check failed: ' + myErr.message; }
     };
 
+    const myCheckSpace = async () => {
+        if (!navigator.storage || !navigator.storage.estimate) return;
+        const myE = await navigator.storage.estimate();
+        const myFree = myE.quota - myE.usage;
+        if (myFree < MY_NEED_BYTES && myE.usage < MY_NEED_BYTES * 0.8) {
+            const myOk = confirm('This memory mode stores about ' + (MY_NEED_BYTES / 1e9).toFixed(0) + ' GB in the browser, but only ' + (myFree / 1e9).toFixed(1) + ' GB is free. Delete old data in the Browser storage panel first, or choose Normal mode. Continue anyway?');
+            if (!myOk) throw new Error('Cancelled: not enough browser storage');
+        }
+    };
+
     const mySetPill = (myState, myText) => { myEl('myDot').className = 'my-dot ' + myState; myEl('myPillText').textContent = myText; };
     const mySetButtons = () => {
         myEl('myLoadBtn').disabled = myBusy || !!myPipe;
@@ -372,7 +393,7 @@ input[type=number] { width:110px; }
     window.mySave = () => {
         const myData = {};
         MY_FIELDS.forEach((myId) => { myData[myId] = myEl(myId).value; });
-        myData.myLowMem = myEl('myLowMem').checked;
+        myData.myMode = myEl('myMode').value;
         myData.myNoHttpCache = myEl('myNoHttpCache').checked;
         try { localStorage.setItem(MY_KEY, JSON.stringify(myData)); } catch (myErr) {}
     };
@@ -381,7 +402,7 @@ input[type=number] { width:110px; }
         let mySaved = {};
         try { mySaved = JSON.parse(localStorage.getItem(MY_KEY) || '{}'); } catch (myErr) {}
         MY_FIELDS.forEach((myId) => { myEl(myId).value = mySaved[myId] !== undefined ? mySaved[myId] : MY_DEFAULTS[myId]; });
-        myEl('myLowMem').checked = mySaved.myLowMem !== undefined ? mySaved.myLowMem : true;
+        myEl('myMode').value = mySaved.myMode || 'offload';
         myEl('myNoHttpCache').checked = mySaved.myNoHttpCache !== undefined ? mySaved.myNoHttpCache : true;
     };
 
@@ -412,8 +433,11 @@ input[type=number] { width:110px; }
         if (!myCheck.ok) throw new Error(myCheck.reason);
         myEl('myLoadStatus').textContent = 'Loading the model...';
         myLoadAbort = new AbortController();
-        myPipe = await myLib.AceStepPipeline.from_pretrained(MY_MODEL_ID, { progress_callback: myOnLoadProgress, signal: myLoadAbort.signal });
-        if (myEl('myLowMem').checked) myPipe.enable_model_cpu_offload();
+        const myMode = myEl('myMode').value;
+        const myLoadOptions = { progress_callback: myOnLoadProgress, signal: myLoadAbort.signal };
+        if (myMode !== 'gpu') { myLoadOptions.device_map = 'cpu'; await myCheckSpace(); }
+        myPipe = await myLib.AceStepPipeline.from_pretrained(MY_MODEL_ID, myLoadOptions);
+        if (myMode === 'offload') myPipe.enable_model_cpu_offload();
     };
     const myDropModel = async () => {
         try { if (myPipe) await myPipe.dispose(); } catch (myErr) {}
@@ -434,6 +458,8 @@ input[type=number] { width:110px; }
         } catch (myErr) {
             myPipe = null;
             mySetPill('offline', 'Error');
+            console.error(myErr);
+            myLog('Load error: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
             const myCancelled = myLoadAbort && myLoadAbort.signal.aborted;
             myEl('myLoadStatus').textContent = myCancelled ? 'Download cancelled. Click Load model to continue; finished parts stay cached.' : 'Error: ' + myErr.message;
         }
@@ -453,10 +479,11 @@ input[type=number] { width:110px; }
 
     window.myStop = () => { if (myAbort) myAbort.abort(); };
 
-    const myIsRecoverable = (myMsg) => /device|DXGI|ERR_CACHE|Failed to fetch|network|NetworkError|load failed/i.test(myMsg);
+    const myIsRecoverable = (myMsg) => /device|DXGI|ERR_CACHE|Failed to fetch|network|NetworkError|load failed|stalled|TimeoutError|delivered nothing/i.test(myMsg);
 
     const myRunOnce = async () => {
         mySetPill('checking', 'Generating...');
+        myGenerating = true;
         const myStart = performance.now();
         let myLastStage = '';
         const mySeed = Number(myEl('mySeed').value) || 0;
@@ -500,9 +527,9 @@ input[type=number] { width:110px; }
                 if (myLoadAbort && myLoadAbort.signal.aborted) { await myDropModel(); myEl('myGenStatus').textContent = 'Download cancelled and model unloaded. Click Load model to continue.'; mySetPill('', 'Model not loaded'); break; }
                 if (myAbort.signal.aborted) { myEl('myGenStatus').textContent = 'Stopped.'; mySetPill(myPipe ? 'online' : '', myPipe ? 'Model ready' : 'Model not loaded'); break; }
                 console.error(myErr);
-                myLog('Attempt ' + (myTry + 1) + ' failed: ' + myErr.message, 'my-bad');
+                myLog('Attempt ' + (myTry + 1) + ' failed: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
                 if (myTry === myMax || !myIsRecoverable(myErr.message)) {
-                    myEl('myGenStatus').textContent = 'Error: ' + myErr.message + ' (see the log below)';
+                    myEl('myGenStatus').textContent = 'Error: ' + myErr.message + ' (see the log below)' + (/quota|storage/i.test(myErr.message) ? ' Browser storage may be full: use the storage panel to delete data.' : '');
                     mySetPill('offline', 'Error');
                     break;
                 }
@@ -511,6 +538,7 @@ input[type=number] { width:110px; }
                 await new Promise((myR) => setTimeout(myR, 1500));
             }
         }
+        myGenerating = false;
         myBusy = false; myAbort = null; mySetButtons(); myShowStorage();
     };
 
