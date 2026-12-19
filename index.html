@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v002</title>
+<title>ACE-Step Music in the Browser — v004</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -68,7 +68,7 @@ input[type=number] { width:110px; }
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v002</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v004</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -96,9 +96,19 @@ input[type=number] { width:110px; }
             <h4>If you see ERR_CACHE_OPERATION_NOT_SUPPORTED</h4>
             <ul>
                 <li>This is a known Chrome cache bug that can hit large downloads that resume in pieces. It may show up while the first song downloads extra weight files.</li>
-                <li>Click <b>Generate song</b> again. Finished parts stay cached and the download continues.</li>
+                <li>The page retries automatically (see Auto retries). You can also click <b>Generate song</b> again. Finished parts stay cached and the download continues.</li>
                 <li>Tick <b>Bypass Chrome's HTTP cache</b> next to the Generate button and try again. A quick test without it: open DevTools (F12), go to Network and tick <b>Disable cache</b>, keep DevTools open, reload and retry.</li>
                 <li>Still stuck? Clear the site data (DevTools, Application, Storage, Clear site data), leave Incognito, free disk space, and read the red lines in the download log.</li>
+            </ul>
+            <h4>If the GPU hangs (DXGI_ERROR_DEVICE_HUNG or "lost its device")</h4>
+            <ul>
+                <li>Windows stopped the GPU because one step ran too long, usually the last step. Use a shorter song, close other GPU tabs and update the graphics driver.</li>
+                <li>After a lost device the page unloads the model, reloads it from the cache and tries again.</li>
+                <li><b>Safe settings</b> ticks both checkboxes and sets a 30 second song.</li>
+            </ul>
+            <h4>Freeing browser space</h4>
+            <ul>
+                <li>Use the Browser storage panel at the bottom. Refresh the list, unload the model, then delete what you no longer need. Deleting only affects this page's address, and the model downloads again next time.</li>
             </ul>
             <h4>Speed, memory and browsers</h4>
             <ul>
@@ -107,6 +117,8 @@ input[type=number] { width:110px; }
                 <li>A short song (30 seconds) is much faster than a long one. Start short.</li>
                 <li>If the GPU runs out of memory, tick <b>Low GPU memory</b> before loading. It is slower but uses less memory.</li>
                 <li>Close other tabs that use the GPU (for example a chat with a local AI model) before loading this model.</li>
+                <li>On a school network, allow <code>huggingface.co</code> and <code>cdn.jsdelivr.net</code>. The library loads its GPU kernels from the Hugging Face Hub as well as the weights.</li>
+                <li><b>Check my computer</b> tests WebGPU support without downloading the model. <b>Cancel download</b> stops a download, and finished parts stay cached.</li>
             </ul>
         </div>
     </details>
@@ -118,12 +130,15 @@ input[type=number] { width:110px; }
             <div class="my-note" id="myModelName" style="margin:0;color:var(--text-primary);font-size:0.78rem;"></div>
         </div>
         <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="myLowMem" onchange="mySave()"> Low GPU memory (set before loading)</label>
+        <button class="my-btn" onclick="myCheckComputer()">Check my computer</button>
         <button class="my-btn my-btn-primary" id="myLoadBtn" onclick="myLoadModel()">⚙ Load model</button>
         <button class="my-btn" id="myUnloadBtn" onclick="myUnloadModel()" disabled>Unload model</button>
+        <button class="my-btn my-btn-danger" id="myCancelBtn" onclick="myCancelLoad()" disabled>Cancel download</button>
     </div>
     <div class="my-bar-wrap"><div class="my-bar" id="myLoadBar"></div></div>
     <div class="my-status" id="myLoadStatus">Not loaded.</div>
     <div class="my-note">Your lyrics and songs stay on this computer. Nothing is sent to a server.</div>
+    <div class="my-note" id="myGpuInfo"></div>
 </div>
 
 <div class="my-panel">
@@ -139,6 +154,7 @@ input[type=number] { width:110px; }
     <div class="my-row">
         <div class="my-field"><label for="myDuration">Length (seconds)</label><input type="number" id="myDuration" min="10" max="240" oninput="mySave()"></div>
         <div class="my-field"><label for="myBpm">BPM (optional)</label><input type="number" id="myBpm" min="40" max="220" oninput="mySave()"></div>
+        <div class="my-field"><label for="myTimeSig">Time signature</label><select id="myTimeSig" onchange="mySave()"><option value="">Auto</option><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option><option value="6">6/8</option></select></div>
         <div class="my-field"><label for="myKey">Key</label><select id="myKey" onchange="mySave()"></select></div>
         <div class="my-field"><label for="myLang">Vocal language</label>
             <select id="myLang" onchange="mySave()">
@@ -146,11 +162,13 @@ input[type=number] { width:110px; }
                 <option value="ko">Korean</option><option value="fr">French</option><option value="de">German</option><option value="es">Spanish</option>
             </select></div>
         <div class="my-field"><label for="mySeed">Seed</label><input type="number" id="mySeed" min="0" oninput="mySave()"></div>
+        <div class="my-field"><label for="myRetries">Auto retries</label><input type="number" id="myRetries" min="0" max="5" oninput="mySave()"></div>
         <button class="my-btn my-btn-sm" onclick="myRandomSeed()">Random seed</button>
     </div>
     <div class="my-row">
         <button class="my-btn my-btn-primary" id="myGenBtn" onclick="myGenerate()" disabled>♪ Generate song</button>
         <button class="my-btn my-btn-danger" id="myStopBtn" onclick="myStop()" disabled>■ Stop</button>
+        <button class="my-btn my-btn-sm" onclick="mySafeSettings()">Safe settings</button>
     </div>
     <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myNoHttpCache" onchange="mySave()"> Bypass Chrome's HTTP cache for downloads (try this if you see ERR_CACHE_OPERATION_NOT_SUPPORTED)</label>
     <div class="my-status" id="myGenStatus">Load the model first.</div>
@@ -171,21 +189,32 @@ input[type=number] { width:110px; }
     <div id="mySongs"><div class="my-note">No songs yet.</div></div>
 </div>
 
+<div class="my-panel">
+    <h2>5 · Browser storage for this page</h2>
+    <div class="my-row">
+        <button class="my-btn my-btn-sm" onclick="myRefreshStorage()">Refresh list</button>
+        <button class="my-btn my-btn-sm" onclick="myPersist()">Keep my storage (ask browser)</button>
+    </div>
+    <table class="my-table"><thead><tr><th>Type</th><th>Name</th><th>Details</th><th></th></tr></thead><tbody id="myStoreBody"></tbody></table>
+    <div class="my-note">Unload the model before deleting. Other websites and other localhost ports have their own storage and are not listed here.</div>
+</div>
+
 <script type="module">
     const MY_LIB_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1';
     const MY_MODEL_ID = 'ACE-Music/acestep-v15-xl-turbo-diffusers';
     const MY_KEY = 'myMusicV001';
-    const MY_FIELDS = ['myPrompt', 'myLyrics', 'myDuration', 'myBpm', 'myKey', 'myLang', 'mySeed'];
+    const MY_FIELDS = ['myPrompt', 'myLyrics', 'myDuration', 'myBpm', 'myKey', 'myLang', 'mySeed', 'myRetries', 'myTimeSig'];
     const MY_DEFAULTS = {
         myPrompt: 'Upbeat synth-pop, punchy drums, bright female vocals, catchy hook',
         myLyrics: '[Verse]\nCity lights are humming low\nEvery window starts to glow\n\n[Chorus]\nWe run until the morning comes',
-        myDuration: '30', myBpm: '118', myKey: 'A minor', myLang: 'en', mySeed: '42'
+        myDuration: '30', myBpm: '118', myKey: 'A minor', myLang: 'en', mySeed: '42', myRetries: '2', myTimeSig: ''
     };
 
     let myLib = null;
     let myPipe = null;
     let myBusy = false;
     let myAbort = null;
+    let myLoadAbort = null;
     let mySongCount = 0;
     let myLoadParts = {};
 
@@ -238,17 +267,106 @@ input[type=number] { width:110px; }
     const myShowStorage = async () => {
         if (!navigator.storage || !navigator.storage.estimate) return;
         const myE = await navigator.storage.estimate();
-        myEl('myStorage').textContent = 'Browser storage: ' + (myE.usage / 1e9).toFixed(1) + ' GB used, ' + ((myE.quota - myE.usage) / 1e9).toFixed(1) + ' GB free. A first download needs about 11 GB free.';
+        myEl('myStorage').textContent = 'Browser storage: ' + (myE.usage / 1e9).toFixed(1) + ' GB used, ' + ((myE.quota - myE.usage) / 1e9).toFixed(1) + ' GB free. A first download needs about 11 GB free.' + (myE.usageDetails ? ' Cache storage ' + ((myE.usageDetails.caches || 0) / 1e9).toFixed(1) + ' GB, IndexedDB ' + ((myE.usageDetails.indexedDB || 0) / 1e9).toFixed(1) + ' GB.' : '');
     };
     window.myCopyLog = () => { navigator.clipboard.writeText(myEl('myLogBox').innerText); };
     window.myClearLog = () => { myEl('myLogBox').innerHTML = ''; };
+
+    window.mySafeSettings = () => {
+        myEl('myLowMem').checked = true; myEl('myNoHttpCache').checked = true;
+        myEl('myDuration').value = 30; myEl('myRetries').value = 2;
+        window.mySave();
+        myEl('myGenStatus').textContent = 'Safe settings applied.' + (myPipe ? ' Unload and reload the model so Low GPU memory takes effect.' : '');
+    };
+    const myShowGpu = async () => {
+        if (!navigator.gpu) return;
+        try {
+            const myAdapter = await navigator.gpu.requestAdapter();
+            const myI = myAdapter.info || {};
+            const myText = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB';
+            myEl('myGpuInfo').textContent = 'GPU: ' + myText;
+            myLog('GPU: ' + myText);
+        } catch (myErr) { myLog('GPU info failed: ' + myErr.message, 'my-bad'); }
+    };
+    if (window.GPUAdapter) {
+        const myOrigRequest = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = async function (...myArgs) {
+            const myDev = await myOrigRequest.apply(this, myArgs);
+            myDev.lost.then((myInfo) => myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'));
+            return myDev;
+        };
+    }
+
+    let myStoreItems = [];
+    const myMbText = (myN) => (myN / 1e6).toFixed(0) + ' MB';
+    window.myRefreshStorage = async () => {
+        myStoreItems = [];
+        try {
+            for (const myName of await caches.keys()) {
+                const myCache = await caches.open(myName);
+                const myReqs = await myCache.keys();
+                let mySize = 0;
+                for (const myReq of myReqs) { const myRes = await myCache.match(myReq); const myLen = myRes && myRes.headers.get('content-length'); if (myLen) mySize += Number(myLen); }
+                myStoreItems.push({ kind: 'cache', name: myName, info: myReqs.length + ' files, about ' + myMbText(mySize) });
+            }
+        } catch (myErr) { myLog('Cache listing failed: ' + myErr.message, 'my-bad'); }
+        try {
+            if (indexedDB.databases) for (const myDb of await indexedDB.databases()) myStoreItems.push({ kind: 'indexeddb', name: myDb.name, info: 'IndexedDB database' });
+        } catch (myErr) {}
+        try {
+            const myDir = await navigator.storage.getDirectory();
+            for await (const [myName, myHandle] of myDir.entries()) {
+                const myInfo = myHandle.kind === 'file' ? 'file, ' + myMbText((await myHandle.getFile()).size) : 'folder';
+                myStoreItems.push({ kind: 'opfs', name: myName, info: 'private file storage, ' + myInfo });
+            }
+        } catch (myErr) {}
+        let myRows = '';
+        myStoreItems.forEach((myItem, myI) => {
+            myRows += '<tr><td>' + myItem.kind + '</td><td>' + myEsc(myItem.name) + '</td><td>' + myEsc(myItem.info) + '</td><td><button class="my-btn my-btn-danger my-btn-sm" onclick="myDeleteStore(' + myI + ')">Delete</button></td></tr>';
+        });
+        myEl('myStoreBody').innerHTML = myRows || '<tr><td colspan="4">Nothing stored by this page.</td></tr>';
+        myShowStorage();
+    };
+    window.myDeleteStore = async (myI) => {
+        const myItem = myStoreItems[myI];
+        if (myBusy || myPipe) { alert('Unload the model and wait for any job to finish first.'); return; }
+        if (!confirm('Delete ' + myItem.kind + ' "' + myItem.name + '"? The model will download again next time.')) return;
+        try {
+            if (myItem.kind === 'cache') await caches.delete(myItem.name);
+            if (myItem.kind === 'indexeddb') await new Promise((myOk, myNo) => { const myReq = indexedDB.deleteDatabase(myItem.name); myReq.onsuccess = myOk; myReq.onblocked = myOk; myReq.onerror = myNo; });
+            if (myItem.kind === 'opfs') await (await navigator.storage.getDirectory()).removeEntry(myItem.name, { recursive: true });
+            myLog('Deleted ' + myItem.kind + ' ' + myItem.name, 'my-good');
+        } catch (myErr) { myLog('Delete failed: ' + myErr.message, 'my-bad'); }
+        myRefreshStorage();
+    };
+    window.myPersist = async () => {
+        const myOk = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false;
+        myLog(myOk ? 'Browser agreed to keep this page storage.' : 'Browser did not grant persistent storage.', myOk ? 'my-good' : 'my-bad');
+    };
+
+    window.myCancelLoad = () => {
+        if (!myLoadAbort) return;
+        myLoadAbort.abort();
+        myLog('Download cancelled by the user', 'my-bad');
+    };
+    window.myCheckComputer = async () => {
+        if (!navigator.gpu) { myEl('myLoadStatus').textContent = 'No WebGPU in this browser. Try a recent Chrome or Edge.'; return; }
+        try {
+            myEl('myLoadStatus').textContent = 'Checking this computer (nothing is downloaded)...';
+            if (!myLib) myLib = await import(MY_LIB_URL);
+            const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
+            myEl('myLoadStatus').textContent = myCheck.ok ? 'This computer can try the model. Check the storage line below for free space.' : 'Not supported: ' + myCheck.reason;
+            myLog('Check my computer: ' + (myCheck.ok ? 'ok' : myCheck.reason), myCheck.ok ? 'my-good' : 'my-bad');
+        } catch (myErr) { myEl('myLoadStatus').textContent = 'Check failed: ' + myErr.message; }
+    };
 
     const mySetPill = (myState, myText) => { myEl('myDot').className = 'my-dot ' + myState; myEl('myPillText').textContent = myText; };
     const mySetButtons = () => {
         myEl('myLoadBtn').disabled = myBusy || !!myPipe;
         myEl('myUnloadBtn').disabled = myBusy || !myPipe;
         myEl('myGenBtn').disabled = myBusy || !myPipe;
-        myEl('myStopBtn').disabled = !(myBusy && myPipe);
+        myEl('myStopBtn').disabled = !myBusy;
+        myEl('myCancelBtn').disabled = !myBusy;
     };
 
     window.mySave = () => {
@@ -263,8 +381,8 @@ input[type=number] { width:110px; }
         let mySaved = {};
         try { mySaved = JSON.parse(localStorage.getItem(MY_KEY) || '{}'); } catch (myErr) {}
         MY_FIELDS.forEach((myId) => { myEl(myId).value = mySaved[myId] !== undefined ? mySaved[myId] : MY_DEFAULTS[myId]; });
-        myEl('myLowMem').checked = !!mySaved.myLowMem;
-        myEl('myNoHttpCache').checked = !!mySaved.myNoHttpCache;
+        myEl('myLowMem').checked = mySaved.myLowMem !== undefined ? mySaved.myLowMem : true;
+        myEl('myNoHttpCache').checked = mySaved.myNoHttpCache !== undefined ? mySaved.myNoHttpCache : true;
     };
 
     const myFillKeys = () => {
@@ -286,21 +404,29 @@ input[type=number] { width:110px; }
         myEl('myLoadStatus').textContent = 'Downloading ' + (myLoaded / 1e9).toFixed(2) + ' of about ' + (myTotal / 1e9).toFixed(2) + ' GB so far (' + myInfo.component + ')' + (myInfo.fromCache ? ' from cache' : '');
     };
 
+    const myCreatePipe = async () => {
+        myLoadParts = {}; myParts = {};
+        myEl('myLoadStatus').textContent = 'Loading the Diffusers.js library...';
+        if (!myLib) myLib = await import(MY_LIB_URL);
+        const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
+        if (!myCheck.ok) throw new Error(myCheck.reason);
+        myEl('myLoadStatus').textContent = 'Loading the model...';
+        myLoadAbort = new AbortController();
+        myPipe = await myLib.AceStepPipeline.from_pretrained(MY_MODEL_ID, { progress_callback: myOnLoadProgress, signal: myLoadAbort.signal });
+        if (myEl('myLowMem').checked) myPipe.enable_model_cpu_offload();
+    };
+    const myDropModel = async () => {
+        try { if (myPipe) await myPipe.dispose(); } catch (myErr) {}
+        myPipe = null;
+    };
+
     window.myLoadModel = async () => {
         if (myPipe || myBusy) return;
         myBusy = true; mySetButtons();
-        myLoadParts = {};
-        myParts = {};
         myLog('Loading model ' + MY_MODEL_ID);
         try {
             mySetPill('checking', 'Loading...');
-            myEl('myLoadStatus').textContent = 'Loading the Diffusers.js library...';
-            myLib = await import(MY_LIB_URL);
-            const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
-            if (!myCheck.ok) throw new Error(myCheck.reason);
-            myEl('myLoadStatus').textContent = 'Loading the model...';
-            myPipe = await myLib.AceStepPipeline.from_pretrained(MY_MODEL_ID, { progress_callback: myOnLoadProgress });
-            if (myEl('myLowMem').checked) myPipe.enable_model_cpu_offload();
+            await myCreatePipe();
             myEl('myLoadBar').style.width = '100%';
             myEl('myLoadStatus').textContent = 'Model ready. Some weights may keep downloading during the first song.';
             myEl('myGenStatus').textContent = 'Ready. Click Generate song.';
@@ -308,7 +434,8 @@ input[type=number] { width:110px; }
         } catch (myErr) {
             myPipe = null;
             mySetPill('offline', 'Error');
-            myEl('myLoadStatus').textContent = 'Error: ' + myErr.message;
+            const myCancelled = myLoadAbort && myLoadAbort.signal.aborted;
+            myEl('myLoadStatus').textContent = myCancelled ? 'Download cancelled. Click Load model to continue; finished parts stay cached.' : 'Error: ' + myErr.message;
         }
         myBusy = false; mySetButtons();
     };
@@ -326,39 +453,63 @@ input[type=number] { width:110px; }
 
     window.myStop = () => { if (myAbort) myAbort.abort(); };
 
-    window.myGenerate = async () => {
-        if (!myPipe || myBusy) return;
-        myBusy = true; myAbort = new AbortController(); mySetButtons();
+    const myIsRecoverable = (myMsg) => /device|DXGI|ERR_CACHE|Failed to fetch|network|NetworkError|load failed/i.test(myMsg);
+
+    const myRunOnce = async () => {
         mySetPill('checking', 'Generating...');
         const myStart = performance.now();
         let myLastStage = '';
-        myLog('Generate started: ' + myEl('myDuration').value + ' s, seed ' + myEl('mySeed').value);
-        try {
-            const mySeed = Number(myEl('mySeed').value) || 0;
-            const myOptions = {
-                prompt: myEl('myPrompt').value,
-                lyrics: myEl('myLyrics').value,
-                audio_duration: Number(myEl('myDuration').value) || 30,
-                vocal_language: myEl('myLang').value,
-                generator: new myLib.Generator().manual_seed(mySeed),
-                signal: myAbort.signal,
-                progress_callback: (myStage, myStep, myTotal) => {
-                    if (myStage !== myLastStage) { myLastStage = myStage; myLog('Stage: ' + myStage); }
-                    myEl('myGenStatus').textContent = (myStage === 'denoise' && myStep !== undefined) ? 'Composing: step ' + myStep + ' of ' + myTotal : 'Stage: ' + myStage;
+        const mySeed = Number(myEl('mySeed').value) || 0;
+        myLog('Generate started: ' + myEl('myDuration').value + ' s, seed ' + mySeed);
+        const myOptions = {
+            prompt: myEl('myPrompt').value,
+            lyrics: myEl('myLyrics').value,
+            audio_duration: Number(myEl('myDuration').value) || 30,
+            vocal_language: myEl('myLang').value,
+            generator: new myLib.Generator().manual_seed(mySeed),
+            signal: myAbort.signal,
+            progress_callback: (myStage, myStep, myTotal) => {
+                if (myStage !== myLastStage) { myLastStage = myStage; myLog('Stage: ' + myStage); }
+                myEl('myGenStatus').textContent = (myStage === 'denoise' && myStep !== undefined) ? 'Composing: step ' + myStep + ' of ' + myTotal : 'Stage: ' + myStage;
+            }
+        };
+        if (myEl('myBpm').value) myOptions.bpm = Number(myEl('myBpm').value);
+        if (myEl('myKey').value) myOptions.keyscale = myEl('myKey').value;
+        if (myEl('myTimeSig').value) myOptions.timesignature = myEl('myTimeSig').value;
+        const { audios } = await myPipe(myOptions);
+        const mySeconds = ((performance.now() - myStart) / 1000).toFixed(1);
+        myAddSong(audios[0].toBlob(), mySeed, mySeconds);
+        myEl('myGenStatus').textContent = 'Done in ' + mySeconds + ' seconds.';
+        mySetPill('online', 'Model ready');
+    };
+
+    window.myGenerate = async () => {
+        if (!myPipe || myBusy) return;
+        myBusy = true; myAbort = new AbortController(); mySetButtons();
+        const myMax = Number(myEl('myRetries').value) || 0;
+        for (let myTry = 0; myTry <= myMax; myTry++) {
+            try {
+                if (!myPipe) {
+                    myLog('Reloading the model from the cache');
+                    mySetPill('checking', 'Reloading...');
+                    await myCreatePipe();
                 }
-            };
-            if (myEl('myBpm').value) myOptions.bpm = Number(myEl('myBpm').value);
-            if (myEl('myKey').value) myOptions.keyscale = myEl('myKey').value;
-            const { audios } = await myPipe(myOptions);
-            const mySeconds = ((performance.now() - myStart) / 1000).toFixed(1);
-            myAddSong(audios[0].toBlob(), mySeed, mySeconds);
-            myEl('myGenStatus').textContent = 'Done in ' + mySeconds + ' seconds.';
-            mySetPill('online', 'Model ready');
-        } catch (myErr) {
-            const myStopped = myAbort.signal.aborted;
-            if (!myStopped) { console.error(myErr); myLog('Generate error: ' + myErr.message, 'my-bad'); }
-            myEl('myGenStatus').textContent = myStopped ? 'Stopped.' : 'Error: ' + myErr.message + ' (see the log below; click Generate song again to resume the download)';
-            mySetPill(myStopped ? 'online' : 'offline', myStopped ? 'Model ready' : 'Error');
+                await myRunOnce();
+                break;
+            } catch (myErr) {
+                if (myLoadAbort && myLoadAbort.signal.aborted) { await myDropModel(); myEl('myGenStatus').textContent = 'Download cancelled and model unloaded. Click Load model to continue.'; mySetPill('', 'Model not loaded'); break; }
+                if (myAbort.signal.aborted) { myEl('myGenStatus').textContent = 'Stopped.'; mySetPill(myPipe ? 'online' : '', myPipe ? 'Model ready' : 'Model not loaded'); break; }
+                console.error(myErr);
+                myLog('Attempt ' + (myTry + 1) + ' failed: ' + myErr.message, 'my-bad');
+                if (myTry === myMax || !myIsRecoverable(myErr.message)) {
+                    myEl('myGenStatus').textContent = 'Error: ' + myErr.message + ' (see the log below)';
+                    mySetPill('offline', 'Error');
+                    break;
+                }
+                if (/device|DXGI/i.test(myErr.message)) await myDropModel();
+                myEl('myGenStatus').textContent = 'Attempt ' + (myTry + 1) + ' failed. Retrying (' + (myTry + 2) + ' of ' + (myMax + 1) + ')...';
+                await new Promise((myR) => setTimeout(myR, 1500));
+            }
         }
         myBusy = false; myAbort = null; mySetButtons(); myShowStorage();
     };
@@ -379,6 +530,7 @@ input[type=number] { width:110px; }
         myFillKeys();
         myRestore();
         myEl('myModelName').textContent = MY_MODEL_ID;
+        myShowGpu();
         myShowStorage();
         mySetButtons();
         if (!navigator.gpu) {
