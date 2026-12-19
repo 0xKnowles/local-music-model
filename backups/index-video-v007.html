@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Wan 2.1 Video in the Browser — v007</title>
+<style>
+:root {
+    --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
+    --border:#30363d; --border-focus:#58a6ff;
+    --text-primary:#e6edf3; --text-secondary:#8b949e; --text-muted:#6e7681;
+    --accent-blue:#58a6ff; --accent-green:#3fb950; --accent-red:#f85149; --accent-orange:#d29922;
+    --font-mono:'SF Mono','Fira Code','Cascadia Code','Consolas',monospace;
+    --font-ui:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;
+    --radius:6px; --radius-lg:10px;
+}
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family:var(--font-ui); background:var(--bg-base); color:var(--text-primary); min-height:100vh; display:flex; flex-direction:column; align-items:center; padding:16px; gap:12px; }
+.my-header, .my-panel { width:100%; max-width:1000px; }
+.my-header { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:12px 0 8px; border-bottom:1px solid var(--border); }
+.my-header h1 { font-size:1.1rem; font-weight:600; font-family:var(--font-mono); letter-spacing:-0.02em; }
+.my-header span.my-ver { font-size:0.75rem; color:var(--text-secondary); font-family:var(--font-mono); margin-left:10px; }
+.my-pill { display:flex; align-items:center; gap:6px; font-size:0.75rem; font-family:var(--font-mono); padding:4px 10px; border-radius:20px; border:1px solid var(--border); background:var(--bg-panel); color:var(--text-secondary); }
+.my-dot { width:7px; height:7px; border-radius:50%; background:var(--text-muted); }
+.my-dot.online { background:var(--accent-green); box-shadow:0 0 6px var(--accent-green); }
+.my-dot.offline { background:var(--accent-red); }
+.my-dot.checking { background:var(--accent-orange); animation:my-pulse 1s infinite; }
+@keyframes my-pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+.my-panel { background:var(--bg-panel); border:1px solid var(--border); border-radius:var(--radius-lg); padding:14px; }
+.my-panel h2 { font-size:0.85rem; font-family:var(--font-mono); font-weight:600; margin-bottom:10px; }
+.my-row { display:flex; gap:12px; flex-wrap:wrap; align-items:flex-end; margin-bottom:10px; }
+.my-field { display:flex; flex-direction:column; gap:4px; }
+.my-field-full { flex:1 1 100%; }
+label { font-size:0.72rem; font-family:var(--font-mono); color:var(--text-secondary); }
+input[type=text], input[type=number], select, textarea { background:var(--bg-input); color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius); padding:7px 9px; font-family:var(--font-mono); font-size:0.8rem; }
+input:focus, select:focus, textarea:focus { outline:none; border-color:var(--border-focus); }
+textarea { width:100%; resize:vertical; }
+input[type=number] { width:110px; }
+.my-btn { padding:7px 14px; border-radius:var(--radius); border:1px solid var(--border); font-family:var(--font-mono); font-size:0.78rem; cursor:pointer; background:transparent; color:var(--text-secondary); text-decoration:none; display:inline-block; }
+.my-btn:hover:not(:disabled) { border-color:var(--border-focus); color:var(--text-primary); }
+.my-btn:disabled { opacity:0.4; cursor:not-allowed; }
+.my-btn-primary { background:var(--accent-blue); color:#000; border-color:var(--accent-blue); font-weight:700; }
+.my-btn-primary:hover:not(:disabled) { color:#000; filter:brightness(1.1); }
+.my-btn-green { color:var(--accent-green); }
+.my-btn-danger { color:var(--accent-red); }
+.my-btn-sm { padding:4px 10px; font-size:0.72rem; }
+.my-bar-wrap { height:4px; background:var(--bg-hover); border-radius:2px; overflow:hidden; margin:6px 0; }
+.my-bar { height:100%; width:0%; background:var(--accent-blue); transition:width 0.15s; }
+.my-status { font-family:var(--font-mono); font-size:0.72rem; color:var(--text-secondary); min-height:1.1em; margin-top:4px; }
+.my-note { font-family:var(--font-mono); font-size:0.68rem; color:var(--text-muted); line-height:1.5; margin-top:4px; }
+.my-help summary { cursor:pointer; font-family:var(--font-mono); font-size:0.75rem; color:var(--accent-blue); margin-bottom:8px; }
+.my-help-body { font-size:0.8rem; line-height:1.55; color:var(--text-secondary); padding:6px 4px 10px; }
+.my-help-body h4 { color:var(--text-primary); margin:10px 0 4px; font-size:0.8rem; }
+.my-help-body ol, .my-help-body ul { padding-left:20px; }
+.my-help-body code, .my-ex { font-family:var(--font-mono); background:var(--bg-input); padding:1px 5px; border-radius:4px; font-size:0.75rem; }
+.my-ex { display:block; padding:6px 8px; margin:6px 0; white-space:pre-wrap; }
+.my-song { border:1px solid var(--border); border-radius:var(--radius); padding:10px; margin-top:10px; background:var(--bg-input); }
+.my-song-title { font-family:var(--font-mono); font-size:0.72rem; color:var(--text-secondary); margin-bottom:6px; word-break:break-word; }
+.my-song video { border-radius:6px; }
+.my-log { max-height:240px; overflow:auto; background:var(--bg-input); border:1px solid var(--border); border-radius:var(--radius); padding:8px; font-family:var(--font-mono); font-size:0.68rem; line-height:1.5; word-break:break-all; min-height:40px; }
+.my-bad { color:var(--accent-red); }
+.my-good { color:var(--accent-green); }
+.my-table { width:100%; border-collapse:collapse; font-family:var(--font-mono); font-size:0.7rem; }
+.my-table th, .my-table td { border-bottom:1px solid var(--border); padding:4px 6px; text-align:left; }
+.my-table th { color:var(--text-secondary); font-weight:600; }
+</style>
+</head>
+<body>
+
+<div class="my-header">
+    <div><h1 style="display:inline">Wan 2.1 Video in the Browser</h1><span class="my-ver">v007</span></div>
+    <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
+</div>
+
+<div class="my-panel">
+    <details class="my-help"><summary>ℹ Help: first video, tips and requirements</summary>
+        <div class="my-help-body">
+            <h4>Make your first video</h4>
+            <ol>
+                <li>Click <b>Check my computer</b>, then <b>Load model</b>. The first time it downloads about 6.7 GB (and the fast-mode LoRA), then your browser keeps it.</li>
+                <li>Keep the small size and 33 frames, and click <b>Generate video</b>. That is about 2 seconds of video at 16 frames per second.</li>
+                <li>Play it, or click <b>Download MP4</b>. Then try a bigger size or more frames.</li>
+            </ol>
+            <h4>Writing a prompt</h4>
+            <ul>
+                <li>Describe one subject, what it does, the camera and the light, for example <code>A red fox trots across fresh snow in a birch forest, the camera tracks alongside, soft blue winter shadows, warm rim light</code>.</li>
+                <li>Width and height must be multiples of 16. The trained size is 480 high by 832 wide. Smaller sizes are several times faster.</li>
+                <li>Frames of the form 4 x n + 1 (such as 33 or 81) are best. Other numbers are rounded down.</li>
+            </ul>
+            <h4>Fast mode</h4>
+            <ul>
+                <li>Fast mode loads the CausVid LoRA so 4 steps and guidance 1 are enough. It is non-commercial. Without it use about 30 steps and guidance 5 (much slower).</li>
+                <li>The fast mode and block cache boxes take effect when the model loads, so unload and reload after changing them.</li>
+            </ul>
+            <h4>If you see ERR_CACHE_OPERATION_NOT_SUPPORTED or "lost its device"</h4>
+            <ul>
+                <li>The page retries automatically (see Auto retries) and reloads the model from the cache after a lost device.</li>
+                <li>Tick <b>Bypass Chrome's HTTP cache</b>, use a smaller size or fewer frames, close other GPU tabs and update the graphics driver. <b>Safe settings</b> does the first two for you.</li>
+            </ul>
+            <h4>Windows GPU time limit (DXGI_ERROR_DEVICE_HUNG)</h4>
+            <ul>
+                <li>Windows resets the GPU when one job runs about 2 seconds without a break (called TDR). A long job or a slow GPU can hit it. After a hang the page makes the job shorter, waits for the GPU to recover, then retries.</li>
+                <li>Start with a short length, then raise it. Turn on <code>chrome://flags/#enable-unsafe-webgpu</code> (faster kernels). In Windows Settings, System, Display, Graphics, set Chrome to High performance so it uses the strong GPU.</li>
+                <li>Advanced, your own computer only: the registry values <code>TdrDelay</code> and <code>TdrDdiDelay</code> (HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers, DWORD, for example 30) allow longer GPU jobs after a restart. It needs administrator rights, and a real hang will then freeze the screen for longer.</li>
+                <li>If the GPU does not recover, close all Chrome windows and open the page again.</li>
+            </ul>
+            <h4>GPU memory modes (new in v005)</h4>
+            <ul>
+                <li><b>Low memory</b> (default): the model is first stored in the browser's database (IndexedDB), so <b>Load model</b> does all the downloading. Generating then moves one part at a time to the GPU, with no more downloads. It needs about 8 GB of free browser space.</li>
+                <li><b>Medium</b>: the same storage, but parts stay on the GPU once used. <b>Normal</b>: everything streams straight to the GPU. It is fastest, but the whole model must fit and the weights may be fetched again later.</li>
+                <li>Compare with the official demo at <code>huggingface.co/spaces/webgpu-kernels/diffusers.js</code>. If it fails there too, the cause is the browser or the GPU.</li>
+            </ul>
+            <h4>Browsers, networks and space</h4>
+            <ul>
+                <li>Use Chrome or Edge with WebGPU, from https or localhost. The flag <code>chrome://flags/#enable-unsafe-webgpu</code> makes it faster.</li>
+                <li>On a school network, allow <code>huggingface.co</code> and <code>cdn.jsdelivr.net</code>.</li>
+                <li>Free space with the Browser storage panel at the bottom. Unload the model first.</li>
+            </ul>
+        </div>
+    </details>
+
+    <h2>1 · Load the video model</h2>
+    <div class="my-row">
+        <div class="my-field my-field-full">
+            <label>Model (Diffusers.js, Wan 2.1 text-to-video 1.3B, about 6.7 GB, Apache 2.0)</label>
+            <div class="my-note" id="myModelName" style="margin:0;color:var(--text-primary);font-size:0.78rem;"></div>
+        </div>
+        <div class="my-field"><label for="myMode">GPU memory mode (set before loading)</label><select id="myMode" onchange="mySave()"><option value="offload">Low memory: stored in the browser, one part on the GPU at a time (slower, safest)</option><option value="cpu">Medium: stored in the browser, parts stay on the GPU once used</option><option value="gpu">Normal: everything on the GPU (fastest, needs lots of GPU memory)</option></select></div>
+        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="myFast" onchange="myFastChange()"> Fast mode: CausVid LoRA (non-commercial)</label>
+        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="myBlockCache" onchange="mySave()"> First-block cache</label>
+        <label style="display:flex;gap:6px;align-items:center;"><input type="checkbox" id="myHalf" onchange="mySave()"> Half precision (float16): faster, needs a GPU with shader-f16</label>
+        <button class="my-btn" onclick="myCheckComputer()">Check my computer</button>
+        <button class="my-btn my-btn-primary" id="myLoadBtn" onclick="myLoadModel()">⚙ Load model</button>
+        <button class="my-btn" id="myUnloadBtn" onclick="myUnloadModel()" disabled>Unload model</button>
+        <button class="my-btn my-btn-danger" id="myCancelBtn" onclick="myCancelLoad()" disabled>Cancel download</button>
+    </div>
+    <div class="my-bar-wrap"><div class="my-bar" id="myLoadBar"></div></div>
+    <div class="my-status" id="myLoadStatus">Not loaded.</div>
+    <div class="my-note">Your prompts and videos stay on this computer. Nothing is sent to a server.</div>
+    <div class="my-note" id="myGpuInfo"></div>
+</div>
+
+<div class="my-panel">
+    <h2>2 · Describe the video</h2>
+    <div class="my-field my-field-full" style="margin-bottom:10px;">
+        <label for="myPrompt">Prompt</label>
+        <textarea id="myPrompt" rows="4" oninput="mySave()"></textarea>
+    </div>
+    <div class="my-field my-field-full" style="margin-bottom:10px;">
+        <label for="myNegative">Negative prompt (used only when guidance is above 1)</label>
+        <textarea id="myNegative" rows="2" oninput="mySave()"></textarea>
+    </div>
+    <div class="my-row">
+        <div class="my-field"><label for="myWidth">Width (x16)</label><input type="number" id="myWidth" min="64" max="832" step="16" oninput="mySave()"></div>
+        <div class="my-field"><label for="myHeight">Height (x16)</label><input type="number" id="myHeight" min="64" max="480" step="16" oninput="mySave()"></div>
+        <div class="my-field"><label for="myFrames">Frames (16 per second)</label><input type="number" id="myFrames" min="5" max="81" oninput="mySave()"></div>
+        <div class="my-field"><label for="mySteps">Steps</label><input type="number" id="mySteps" min="1" max="50" oninput="mySave()"></div>
+        <div class="my-field"><label for="myGuidance">Guidance</label><input type="number" id="myGuidance" min="1" max="10" step="0.5" oninput="mySave()"></div>
+        <div class="my-field"><label for="mySeed">Seed</label><input type="number" id="mySeed" min="0" oninput="mySave()"></div>
+        <div class="my-field"><label for="myRetries">Auto retries</label><input type="number" id="myRetries" min="0" max="5" oninput="mySave()"></div>
+        <button class="my-btn my-btn-sm" onclick="myRandomSeed()">Random seed</button>
+    </div>
+    <div class="my-row">
+        <button class="my-btn my-btn-primary" id="myGenBtn" onclick="myGenerate()" disabled>▶ Generate video</button>
+        <button class="my-btn my-btn-danger" id="myStopBtn" onclick="myStop()" disabled>■ Stop</button>
+        <button class="my-btn my-btn-sm" onclick="mySafeSettings()">Safe settings</button>
+    </div>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myNoHttpCache" onchange="mySave()"> Bypass Chrome's HTTP cache for downloads (try this if you see ERR_CACHE_OPERATION_NOT_SUPPORTED)</label>
+    <div class="my-status" id="myGenStatus">Load the model first.</div>
+</div>
+
+<div class="my-panel">
+    <h2>3 · Downloads and log</h2>
+    <div class="my-status" id="myDlStatus">No downloads yet.</div>
+    <div class="my-status" id="myStorage"></div>
+    <div class="my-status" id="myGpuMem"></div>
+    <table class="my-table" style="margin-top:8px;"><thead><tr><th>Component</th><th>Phase</th><th>Size</th><th>Done</th><th>Source</th></tr></thead><tbody id="myPartsBody"></tbody></table>
+    <div class="my-row" style="margin:10px 0 6px;"><button class="my-btn my-btn-sm" onclick="myCopyLog()">Copy log</button><button class="my-btn my-btn-sm" onclick="myClearLog()">Clear log</button></div>
+    <div class="my-log" id="myLogBox"></div>
+    <div class="my-note">Each file the page asks for is listed here. Status 200 or 206 is good. Red is a failure. If the log stays empty while files download, the library is fetching from a worker, so use DevTools, Network instead.</div>
+</div>
+
+<div class="my-panel">
+    <h2>4 · Your videos (this session)</h2>
+    <div id="myVideos"><div class="my-note">No videos yet.</div></div>
+</div>
+
+<div class="my-panel">
+    <h2>5 · Browser storage for this page</h2>
+    <div class="my-row">
+        <button class="my-btn my-btn-sm" onclick="myRefreshStorage()">Refresh list</button>
+        <button class="my-btn my-btn-sm" onclick="myPersist()">Keep my storage (ask browser)</button>
+    </div>
+    <table class="my-table"><thead><tr><th>Type</th><th>Name</th><th>Details</th><th></th></tr></thead><tbody id="myStoreBody"></tbody></table>
+    <div class="my-note">Unload the model before deleting. Other websites and other localhost ports have their own storage and are not listed here.</div>
+</div>
+
+<script type="module">
+    const MY_LIB_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.1';
+    const MY_MODEL_ID = 'Wan-AI/Wan2.1-T2V-1.3B-Diffusers';
+    const MY_LORA_ID = 'Kijai/WanVideo_comfy';
+    const MY_KEY = 'myVideoV001';
+    const MY_NEED_BYTES = 7.5e9;
+    const MY_FIELDS = ['myPrompt', 'myNegative', 'myWidth', 'myHeight', 'myFrames', 'mySteps', 'myGuidance', 'mySeed', 'myRetries'];
+    const MY_DEFAULTS = {
+        myPrompt: 'A red fox trots from left to right across fresh snow in a quiet birch forest. The camera tracks alongside at eye level. Soft blue winter shadows, warm late-afternoon rim light.',
+        myNegative: 'blurry, low quality, distorted, watermark',
+        myWidth: '416', myHeight: '256', myFrames: '33', mySteps: '4', myGuidance: '1', mySeed: '42', myRetries: '2'
+    };
+
+    let myLib = null;
+    let myPipe = null;
+    let myBusy = false;
+    let myAbort = null;
+    let myLoadAbort = null;
+    let myVideoCount = 0;
+    let myLoadParts = {};
+
+    const myEl = (myId) => document.getElementById(myId);
+    const myEsc = (myText) => String(myText).replace(/[&<>"]/g, (myC) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[myC]));
+    const myLog = (myText, myClass) => {
+        const myBox = myEl('myLogBox');
+        myBox.insertAdjacentHTML('beforeend', '<div class="' + (myClass || '') + '">' + new Date().toLocaleTimeString() + ' ' + myEsc(myText) + '</div>');
+        while (myBox.children.length > 300) myBox.removeChild(myBox.firstChild);
+        myBox.scrollTop = myBox.scrollHeight;
+    };
+    const myShortUrl = (myUrl) => {
+        try { const myU = new URL(myUrl, location.href); return myU.host + '/.../' + myU.pathname.split('/').slice(-2).join('/'); } catch (myErr) { return String(myUrl).slice(0, 90); }
+    };
+    const myOrigFetch = window.fetch.bind(window);
+    window.fetch = async (myInput, myInit) => {
+        const myUrl = (typeof myInput === 'string') ? myInput : (myInput.url || String(myInput));
+        const myHeaders = new Headers((myInit && myInit.headers) || (myInput && myInput.headers) || {});
+        const myRange = myHeaders.get('range') ? ' [' + myHeaders.get('range') + ']' : '';
+        const myBypass = /huggingface\.co|hf\.co/.test(myUrl) && myEl('myNoHttpCache').checked;
+        const myNewInit = myBypass ? Object.assign({}, myInit, { cache: 'no-store' }) : myInit;
+        try {
+            const myRes = await myOrigFetch(myInput, myNewInit);
+            const myLen = myRes.headers.get('content-length');
+            myLog(myRes.status + ' ' + myShortUrl(myUrl) + myRange + (myLen ? ' ' + (myLen / 1e6).toFixed(1) + ' MB' : '') + (myBypass ? ' (no-store)' : ''), myRes.ok ? 'my-good' : 'my-bad');
+            return myRes;
+        } catch (myErr) {
+            myLog('FAILED ' + myShortUrl(myUrl) + myRange + ' : ' + myErr.message, 'my-bad');
+            throw myErr;
+        }
+    };
+    window.addEventListener('unhandledrejection', (myE) => myLog('Unhandled error: ' + ((myE.reason && myE.reason.message) || myE.reason), 'my-bad'));
+    window.addEventListener('error', (myE) => myLog('Page error: ' + myE.message, 'my-bad'));
+
+    let myParts = {};
+    let myGenerating = false;
+    let myLastLost = '';
+    const myUpdateParts = (myInfo) => {
+        const myName = myInfo.component || 'model';
+        const myPart = myParts[myName] || (myParts[myName] = {});
+        if (myInfo.phase !== myPart.phase) myLog(myName + ': ' + myInfo.phase + (myGenerating ? ' (during generation)' : ''));
+        Object.assign(myPart, { phase: myInfo.phase, loaded: myInfo.loaded, total: myInfo.total, fromCache: myInfo.fromCache });
+        if (myInfo.gpuLiveBytes !== undefined) myEl('myGpuMem').textContent = 'GPU memory in use: ' + (myInfo.gpuLiveBytes / 1e9).toFixed(2) + ' GB' + (myInfo.gpuPeakBytes !== undefined ? ', peak ' + (myInfo.gpuPeakBytes / 1e9).toFixed(2) + ' GB' : '');
+        if (myPart.total && myPart.loaded >= myPart.total && !myPart.done) { myPart.done = true; myLog('Finished ' + myName + ' (' + (myPart.total / 1e6).toFixed(0) + ' MB)', 'my-good'); }
+        let myRows = '';
+        Object.keys(myParts).forEach((myK) => {
+            const myP = myParts[myK];
+            const myMb = (myP.loaded !== undefined ? (myP.loaded / 1e6).toFixed(0) : '?') + ' / ' + (myP.total ? (myP.total / 1e6).toFixed(0) : '?') + ' MB';
+            myRows += '<tr><td>' + myEsc(myK) + '</td><td>' + myEsc(myP.phase || '') + '</td><td>' + myMb + '</td><td>' + (myP.total ? (100 * myP.loaded / myP.total).toFixed(0) + '%' : '') + '</td><td>' + (myP.fromCache ? 'cache' : 'network') + '</td></tr>';
+        });
+        myEl('myPartsBody').innerHTML = myRows;
+        myEl('myDlStatus').textContent = 'Latest: ' + myName + ' ' + (myPart.phase || '') + ' ' + (myPart.loaded !== undefined ? (myPart.loaded / 1e6).toFixed(0) + ' MB' : '');
+    };
+    const myShowStorage = async () => {
+        if (!navigator.storage || !navigator.storage.estimate) return;
+        const myE = await navigator.storage.estimate();
+        myEl('myStorage').textContent = 'Browser storage: ' + (myE.usage / 1e9).toFixed(1) + ' GB used, ' + ((myE.quota - myE.usage) / 1e9).toFixed(1) + ' GB free. A first download needs about 7 GB free.' + (myE.usageDetails ? ' Cache storage ' + ((myE.usageDetails.caches || 0) / 1e9).toFixed(1) + ' GB, IndexedDB ' + ((myE.usageDetails.indexedDB || 0) / 1e9).toFixed(1) + ' GB.' : '');
+    };
+    window.myCopyLog = () => { navigator.clipboard.writeText(myEl('myLogBox').innerText); };
+    window.myClearLog = () => { myEl('myLogBox').innerHTML = ''; };
+
+    window.myFastChange = () => {
+        myEl('mySteps').value = myEl('myFast').checked ? 4 : 30;
+        myEl('myGuidance').value = myEl('myFast').checked ? 1 : 5;
+        window.mySave();
+    };
+    window.mySafeSettings = () => {
+        myEl('myMode').value = 'offload'; myEl('myNoHttpCache').checked = true; myEl('myFast').checked = true;
+        myEl('myWidth').value = 320; myEl('myHeight').value = 192; myEl('myFrames').value = 17;
+        if (!myEl('myHalf').disabled) myEl('myHalf').checked = true;
+        myEl('mySteps').value = 4; myEl('myGuidance').value = 1; myEl('myRetries').value = 2;
+        window.mySave();
+        myEl('myGenStatus').textContent = 'Safe settings applied.' + (myPipe ? ' Unload and reload the model so the load options take effect.' : '');
+    };
+    const myShowGpu = async () => {
+        if (!navigator.gpu) return;
+        try {
+            const myAdapter = await navigator.gpu.requestAdapter();
+            const myI = myAdapter.info || {};
+            const myText = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB' + (navigator.deviceMemory ? ', RAM reported ' + navigator.deviceMemory + ' GB (browsers cap this at 8)' : '');
+            myEl('myGpuInfo').textContent = 'GPU: ' + myText;
+            if (!myAdapter.features.has('shader-f16')) { myEl('myHalf').checked = false; myEl('myHalf').disabled = true; myText += ' (no shader-f16, half precision is off)'; myEl('myGpuInfo').textContent = 'GPU: ' + myText; }
+            myLog('GPU: ' + myText);
+        } catch (myErr) { myLog('GPU info failed: ' + myErr.message, 'my-bad'); }
+    };
+    if (window.GPUAdapter) {
+        const myOrigRequest = GPUAdapter.prototype.requestDevice;
+        GPUAdapter.prototype.requestDevice = async function (...myArgs) {
+            const myDev = await myOrigRequest.apply(this, myArgs);
+            myDev.lost.then((myInfo) => { if (myInfo.reason === 'destroyed') return; myLastLost = myInfo.reason + ' ' + String(myInfo.message); myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'); });
+            return myDev;
+        };
+    }
+
+    let myStoreItems = [];
+    const myMbText = (myN) => (myN / 1e6).toFixed(0) + ' MB';
+    window.myRefreshStorage = async () => {
+        myStoreItems = [];
+        try {
+            for (const myName of await caches.keys()) {
+                const myCache = await caches.open(myName);
+                const myReqs = await myCache.keys();
+                let mySize = 0;
+                for (const myReq of myReqs) { const myRes = await myCache.match(myReq); const myLen = myRes && myRes.headers.get('content-length'); if (myLen) mySize += Number(myLen); }
+                myStoreItems.push({ kind: 'cache', name: myName, info: myReqs.length + ' files, about ' + myMbText(mySize) });
+            }
+        } catch (myErr) { myLog('Cache listing failed: ' + myErr.message, 'my-bad'); }
+        try {
+            if (indexedDB.databases) for (const myDb of await indexedDB.databases()) myStoreItems.push({ kind: 'indexeddb', name: myDb.name, info: 'IndexedDB database' });
+        } catch (myErr) {}
+        try {
+            const myDir = await navigator.storage.getDirectory();
+            for await (const [myName, myHandle] of myDir.entries()) {
+                const myInfo = myHandle.kind === 'file' ? 'file, ' + myMbText((await myHandle.getFile()).size) : 'folder';
+                myStoreItems.push({ kind: 'opfs', name: myName, info: 'private file storage, ' + myInfo });
+            }
+        } catch (myErr) {}
+        let myRows = '';
+        myStoreItems.forEach((myItem, myI) => {
+            myRows += '<tr><td>' + myItem.kind + '</td><td>' + myEsc(myItem.name) + '</td><td>' + myEsc(myItem.info) + '</td><td><button class="my-btn my-btn-danger my-btn-sm" onclick="myDeleteStore(' + myI + ')">Delete</button></td></tr>';
+        });
+        myEl('myStoreBody').innerHTML = myRows || '<tr><td colspan="4">Nothing stored by this page.</td></tr>';
+        myShowStorage();
+    };
+    window.myDeleteStore = async (myI) => {
+        const myItem = myStoreItems[myI];
+        if (myBusy || myPipe) { alert('Unload the model and wait for any job to finish first.'); return; }
+        if (!confirm('Delete ' + myItem.kind + ' "' + myItem.name + '"? The model will download again next time.')) return;
+        try {
+            if (myItem.kind === 'cache') await caches.delete(myItem.name);
+            if (myItem.kind === 'indexeddb') await new Promise((myOk, myNo) => { const myReq = indexedDB.deleteDatabase(myItem.name); myReq.onsuccess = myOk; myReq.onblocked = myOk; myReq.onerror = myNo; });
+            if (myItem.kind === 'opfs') await (await navigator.storage.getDirectory()).removeEntry(myItem.name, { recursive: true });
+            myLog('Deleted ' + myItem.kind + ' ' + myItem.name, 'my-good');
+        } catch (myErr) { myLog('Delete failed: ' + myErr.message, 'my-bad'); }
+        myRefreshStorage();
+    };
+    window.myPersist = async () => {
+        const myOk = navigator.storage && navigator.storage.persist ? await navigator.storage.persist() : false;
+        myLog(myOk ? 'Browser agreed to keep this page storage.' : 'Browser did not grant persistent storage.', myOk ? 'my-good' : 'my-bad');
+    };
+
+    window.myCancelLoad = () => {
+        if (!myLoadAbort) return;
+        myLoadAbort.abort();
+        myLog('Download cancelled by the user', 'my-bad');
+    };
+    window.myCheckComputer = async () => {
+        if (!navigator.gpu) { myEl('myLoadStatus').textContent = 'No WebGPU in this browser. Try a recent Chrome or Edge.'; return; }
+        try {
+            myEl('myLoadStatus').textContent = 'Checking this computer (nothing is downloaded)...';
+            if (!myLib) myLib = await import(MY_LIB_URL);
+            const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
+            myEl('myLoadStatus').textContent = myCheck.ok ? 'This computer can try the model. Check the storage line below for free space.' : 'Not supported: ' + myCheck.reason;
+            myLog('Check my computer: ' + (myCheck.ok ? 'ok' : myCheck.reason), myCheck.ok ? 'my-good' : 'my-bad');
+        } catch (myErr) { myEl('myLoadStatus').textContent = 'Check failed: ' + myErr.message; }
+    };
+
+    const myCheckSpace = async () => {
+        if (!navigator.storage || !navigator.storage.estimate) return;
+        const myE = await navigator.storage.estimate();
+        const myFree = myE.quota - myE.usage;
+        if (myFree < MY_NEED_BYTES && myE.usage < MY_NEED_BYTES * 0.8) {
+            const myOk = confirm('This memory mode stores about ' + (MY_NEED_BYTES / 1e9).toFixed(0) + ' GB in the browser, but only ' + (myFree / 1e9).toFixed(1) + ' GB is free. Delete old data in the Browser storage panel first, or choose Normal mode. Continue anyway?');
+            if (!myOk) throw new Error('Cancelled: not enough browser storage');
+        }
+    };
+
+    const myWaitForGpu = async () => {
+        for (let myI = 1; myI <= 10; myI++) {
+            try {
+                const myAdapter = await navigator.gpu.requestAdapter();
+                const myDevice = await myAdapter.requestDevice();
+                myDevice.destroy();
+                myLog('The GPU is available again', 'my-good');
+                await new Promise((myR) => setTimeout(myR, 2000));
+                return true;
+            } catch (myErr) {
+                myEl('myGenStatus').textContent = 'Waiting for the GPU to recover (' + myI + ' of 10)...';
+                await new Promise((myR) => setTimeout(myR, 3000));
+            }
+        }
+        return false;
+    };
+    const myShrinkJob = () => {
+        const myF = Number(myEl('myFrames').value) || 33;
+        if (myF > 9) {
+            const myNext = Math.max(9, Math.floor((myF - 1) / 8) * 4 + 1);
+            myEl('myFrames').value = myNext;
+            myLog('GPU hang: the next try makes a ' + myNext + ' frame video', 'my-bad');
+        } else {
+            const myW = Math.max(128, Math.floor((Number(myEl('myWidth').value) || 416) * 0.75 / 16) * 16);
+            const myH = Math.max(96, Math.floor((Number(myEl('myHeight').value) || 256) * 0.75 / 16) * 16);
+            myEl('myWidth').value = myW; myEl('myHeight').value = myH;
+            myLog('GPU hang: the next try makes a ' + myW + 'x' + myH + ' video', 'my-bad');
+        }
+        window.mySave();
+    };
+
+    const mySetPill = (myState, myText) => { myEl('myDot').className = 'my-dot ' + myState; myEl('myPillText').textContent = myText; };
+    const mySetButtons = () => {
+        myEl('myLoadBtn').disabled = myBusy || !!myPipe;
+        myEl('myUnloadBtn').disabled = myBusy || !myPipe;
+        myEl('myGenBtn').disabled = myBusy || !myPipe;
+        myEl('myStopBtn').disabled = !myBusy;
+        myEl('myCancelBtn').disabled = !myBusy;
+    };
+
+    window.mySave = () => {
+        const myData = {};
+        MY_FIELDS.forEach((myId) => { myData[myId] = myEl(myId).value; });
+        myData.myMode = myEl('myMode').value;
+        myData.myNoHttpCache = myEl('myNoHttpCache').checked;
+        myData.myFast = myEl('myFast').checked;
+        myData.myBlockCache = myEl('myBlockCache').checked;
+        myData.myHalf = myEl('myHalf').checked;
+        try { localStorage.setItem(MY_KEY, JSON.stringify(myData)); } catch (myErr) {}
+    };
+
+    const myRestore = () => {
+        let mySaved = {};
+        try { mySaved = JSON.parse(localStorage.getItem(MY_KEY) || '{}'); } catch (myErr) {}
+        MY_FIELDS.forEach((myId) => { myEl(myId).value = mySaved[myId] !== undefined ? mySaved[myId] : MY_DEFAULTS[myId]; });
+        myEl('myMode').value = mySaved.myMode || 'offload';
+        myEl('myNoHttpCache').checked = mySaved.myNoHttpCache !== undefined ? mySaved.myNoHttpCache : true;
+        myEl('myFast').checked = mySaved.myFast !== undefined ? mySaved.myFast : true;
+        myEl('myBlockCache').checked = !!mySaved.myBlockCache;
+        myEl('myHalf').checked = !!mySaved.myHalf;
+    };
+
+    window.myRandomSeed = () => { myEl('mySeed').value = Math.floor(Math.random() * 1000000); window.mySave(); };
+
+    const myOnLoadProgress = (myInfo) => {
+        if (myInfo) myUpdateParts(myInfo);
+        if (!myInfo || myInfo.loaded === undefined || !myInfo.total) return;
+        myLoadParts[myInfo.component] = { loaded: myInfo.loaded, total: myInfo.total };
+        let myLoaded = 0, myTotal = 0;
+        Object.values(myLoadParts).forEach((myP) => { myLoaded += myP.loaded; myTotal += myP.total; });
+        myEl('myLoadBar').style.width = (100 * myLoaded / myTotal).toFixed(1) + '%';
+        myEl('myLoadStatus').textContent = 'Downloading ' + (myLoaded / 1e9).toFixed(2) + ' of about ' + (myTotal / 1e9).toFixed(2) + ' GB so far (' + myInfo.component + ')' + (myInfo.fromCache ? ' from cache' : '');
+    };
+
+    const myCreatePipe = async () => {
+        myLoadParts = {}; myParts = {};
+        myEl('myLoadStatus').textContent = 'Loading the Diffusers.js library...';
+        if (!myLib) myLib = await import(MY_LIB_URL);
+        const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
+        if (!myCheck.ok) throw new Error(myCheck.reason);
+        myEl('myLoadStatus').textContent = 'Loading the model...';
+        myLoadAbort = new AbortController();
+        const myMode = myEl('myMode').value;
+        const myLoadOptions = { progress_callback: myOnLoadProgress, signal: myLoadAbort.signal };
+        if (myMode !== 'gpu') { myLoadOptions.device_map = 'cpu'; await myCheckSpace(); }
+        if (myEl('myHalf').checked) myLoadOptions.dtype = 'float16';
+        myPipe = await myLib.WanPipeline.from_pretrained(MY_MODEL_ID, myLoadOptions);
+        if (myEl('myFast').checked) {
+            myEl('myLoadStatus').textContent = 'Loading the CausVid LoRA...';
+            try {
+                await myPipe.load_lora_weights(MY_LORA_ID);
+            } catch (myErr) {
+                if (myLoadAbort.signal.aborted) throw myErr;
+                myLog('LoRA failed: ' + myErr.message + '. Fast mode is switched off.', 'my-bad');
+                myEl('myFast').checked = false;
+                window.myFastChange();
+            }
+        }
+        if (myEl('myBlockCache').checked) myPipe.transformer.enable_cache(new myLib.FirstBlockCacheConfig({ threshold: 0.05 }));
+        if (myMode === 'offload') myPipe.enable_model_cpu_offload();
+    };
+    const myDropModel = async () => {
+        try { if (myPipe) await myPipe.dispose(); } catch (myErr) {}
+        myPipe = null;
+    };
+
+    window.myLoadModel = async () => {
+        if (myPipe || myBusy) return;
+        myBusy = true; mySetButtons();
+        myLog('Loading model ' + MY_MODEL_ID);
+        try {
+            mySetPill('checking', 'Loading...');
+            await myCreatePipe();
+            myEl('myLoadBar').style.width = '100%';
+            myEl('myLoadStatus').textContent = 'Model ready. Some weights may keep downloading during the first video.';
+            myEl('myGenStatus').textContent = 'Ready. Click Generate video.';
+            mySetPill('online', 'Model ready');
+        } catch (myErr) {
+            myPipe = null;
+            mySetPill('offline', 'Error');
+            console.error(myErr);
+            myLog('Load error: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
+            const myCancelled = myLoadAbort && myLoadAbort.signal.aborted;
+            myEl('myLoadStatus').textContent = myCancelled ? 'Download cancelled. Click Load model to continue; finished parts stay cached.' : 'Error: ' + myErr.message;
+        }
+        myBusy = false; mySetButtons();
+    };
+
+    window.myUnloadModel = async () => {
+        if (!myPipe || myBusy) return;
+        try { await myPipe.dispose(); } catch (myErr) {}
+        myPipe = null;
+        myEl('myLoadBar').style.width = '0%';
+        myEl('myLoadStatus').textContent = 'Not loaded. GPU memory freed.';
+        myEl('myGenStatus').textContent = 'Load the model first.';
+        mySetPill('', 'Model not loaded');
+        mySetButtons();
+    };
+
+    window.myStop = () => { if (myAbort) myAbort.abort(); };
+
+    const myIsRecoverable = (myMsg) => /device|DXGI|ERR_CACHE|Failed to fetch|network|NetworkError|load failed|stalled|TimeoutError|delivered nothing/i.test(myMsg);
+
+    const myRunOnce = async () => {
+        mySetPill('checking', 'Generating...');
+        myGenerating = true;
+        myLastLost = '';
+        const myStart = performance.now();
+        let myLastStage = '';
+        let myLastTick = 0;
+        const mySeed = Number(myEl('mySeed').value) || 0;
+        const myGuidance = Number(myEl('myGuidance').value) || 1;
+        const myOptions = {
+            prompt: myEl('myPrompt').value,
+            height: Number(myEl('myHeight').value) || 256,
+            width: Number(myEl('myWidth').value) || 416,
+            num_frames: Number(myEl('myFrames').value) || 33,
+            num_inference_steps: Number(myEl('mySteps').value) || 4,
+            guidance_scale: myGuidance,
+            generator: new myLib.Generator().manual_seed(mySeed),
+            signal: myAbort.signal,
+            progress_callback: (myStage, myStep, myTotal) => {
+                if (myStage !== myLastStage) { myLastStage = myStage; myLog('Stage: ' + myStage); }
+                const myNow = performance.now();
+                if (myStage === 'denoise' && myStep !== undefined) {
+                    const mySecs = myLastTick ? (myNow - myLastTick) / 1000 : 0;
+                    myEl('myGenStatus').textContent = 'Composing: step ' + myStep + ' of ' + myTotal + (mySecs ? ' (' + mySecs.toFixed(1) + ' s for the last step)' : '');
+                    if (mySecs > 1.5) myLog('Slow step ' + myStep + ': ' + mySecs.toFixed(1) + ' s. Steps this long can trip the Windows GPU time limit.', 'my-bad');
+                } else {
+                    myEl('myGenStatus').textContent = 'Stage: ' + myStage;
+                }
+                myLastTick = myNow;
+            }
+        };
+        if (myGuidance > 1 && myEl('myNegative').value) myOptions.negative_prompt = myEl('myNegative').value;
+        const myInfo = myOptions.width + 'x' + myOptions.height + ', ' + myOptions.num_frames + ' frames, ' + myOptions.num_inference_steps + ' steps';
+        myLog('Generate started: ' + myInfo + ', seed ' + mySeed);
+        const { frames } = await myPipe(myOptions);
+        myEl('myGenStatus').textContent = 'Encoding MP4...';
+        myLog('Stage: encode mp4');
+        const myBlob = await myLib.export_to_video(frames[0], undefined, 16);
+        const mySeconds = ((performance.now() - myStart) / 1000).toFixed(1);
+        myAddVideo(myBlob, mySeed, mySeconds, myInfo);
+        myEl('myGenStatus').textContent = 'Done in ' + mySeconds + ' seconds.';
+        mySetPill('online', 'Model ready');
+    };
+
+    window.myGenerate = async () => {
+        if (!myPipe || myBusy) return;
+        myBusy = true; myAbort = new AbortController(); mySetButtons();
+        const myMax = Number(myEl('myRetries').value) || 0;
+        for (let myTry = 0; myTry <= myMax; myTry++) {
+            try {
+                if (!myPipe) {
+                    myLog('Reloading the model from the cache');
+                    mySetPill('checking', 'Reloading...');
+                    await myCreatePipe();
+                }
+                await myRunOnce();
+                break;
+            } catch (myErr) {
+                if (myLoadAbort && myLoadAbort.signal.aborted) { await myDropModel(); myEl('myGenStatus').textContent = 'Download cancelled and model unloaded. Click Load model to continue.'; mySetPill('', 'Model not loaded'); break; }
+                if (myAbort.signal.aborted) { myEl('myGenStatus').textContent = 'Stopped.'; mySetPill(myPipe ? 'online' : '', myPipe ? 'Model ready' : 'Model not loaded'); break; }
+                console.error(myErr);
+                myLog('Attempt ' + (myTry + 1) + ' failed: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
+                const myHung = /hung/i.test(myErr.message + ' ' + myLastLost);
+                const myLost = /device|DXGI/i.test(myErr.message) || !!myLastLost;
+                myLastLost = '';
+                if (myHung) myShrinkJob();
+                if (myTry === myMax || !myIsRecoverable(myErr.message + (myLost ? ' device' : ''))) {
+                    myEl('myGenStatus').textContent = 'Error: ' + myErr.message + ' (see the log below)' + (/quota|storage/i.test(myErr.message) ? ' Browser storage may be full: use the storage panel to delete data.' : '');
+                    mySetPill('offline', 'Error');
+                    break;
+                }
+                if (myLost) {
+                    await myDropModel();
+                    if (!(await myWaitForGpu())) {
+                        myEl('myGenStatus').textContent = 'The GPU did not recover. Close all Chrome windows, open the page again and try a shorter length.';
+                        mySetPill('offline', 'GPU lost');
+                        break;
+                    }
+                }
+                myEl('myGenStatus').textContent = 'Attempt ' + (myTry + 1) + ' failed. Retrying (' + (myTry + 2) + ' of ' + (myMax + 1) + ')...';
+                await new Promise((myR) => setTimeout(myR, 1500));
+            }
+        }
+        myGenerating = false;
+        myBusy = false; myAbort = null; mySetButtons(); myShowStorage();
+    };
+
+    const myAddVideo = (myBlob, mySeed, mySeconds, myInfo) => {
+        myVideoCount++;
+        const myUrl = URL.createObjectURL(myBlob);
+        const myTitle = 'Video ' + myVideoCount + ' — ' + myInfo + ', seed ' + mySeed + ', made in ' + mySeconds + ' s — ' + myEl('myPrompt').value;
+        const myHtml = '<div class="my-song"><div class="my-song-title">' + myEsc(myTitle) + '</div>'
+            + '<video controls loop src="' + myUrl + '" style="width:100%;max-height:420px;margin-bottom:6px;"></video>'
+            + '<a class="my-btn my-btn-green my-btn-sm" href="' + myUrl + '" download="video-' + myVideoCount + '-seed-' + mySeed + '.mp4">Download MP4</a></div>';
+        const myBox = myEl('myVideos');
+        if (myVideoCount === 1) myBox.innerHTML = '';
+        myBox.insertAdjacentHTML('afterbegin', myHtml);
+    };
+
+    const myInit = () => {
+        myRestore();
+        myEl('myModelName').textContent = MY_MODEL_ID;
+        myShowGpu();
+        myShowStorage();
+        mySetButtons();
+        if (!navigator.gpu) {
+            mySetPill('offline', 'No WebGPU');
+            myEl('myLoadStatus').textContent = 'This browser has no WebGPU. Try a recent Chrome or Edge.';
+            myEl('myLoadBtn').disabled = true;
+        } else {
+            mySetPill('', 'Model not loaded');
+        }
+    };
+    myInit();
+</script>
+</body>
+</html>
