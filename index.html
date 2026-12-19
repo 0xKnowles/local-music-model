@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v006</title>
+<title>ACE-Step Music in the Browser — v007</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -68,7 +68,7 @@ input[type=number] { width:110px; }
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v006</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v007</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -165,7 +165,7 @@ input[type=number] { width:110px; }
         <textarea id="myLyrics" rows="8" oninput="mySave()"></textarea>
     </div>
     <div class="my-row">
-        <div class="my-field"><label for="myDuration">Length (seconds)</label><input type="number" id="myDuration" min="10" max="240" oninput="mySave()"></div>
+        <div class="my-field"><label for="myDuration">Length (seconds)</label><input type="number" id="myDuration" min="5" max="240" oninput="mySave()"></div>
         <div class="my-field"><label for="myBpm">BPM (optional)</label><input type="number" id="myBpm" min="40" max="220" oninput="mySave()"></div>
         <div class="my-field"><label for="myTimeSig">Time signature</label><select id="myTimeSig" onchange="mySave()"><option value="">Auto</option><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option><option value="6">6/8</option></select></div>
         <div class="my-field"><label for="myKey">Key</label><select id="myKey" onchange="mySave()"></select></div>
@@ -266,6 +266,7 @@ input[type=number] { width:110px; }
 
     let myParts = {};
     let myGenerating = false;
+    let myLastLost = '';
     const myUpdateParts = (myInfo) => {
         const myName = myInfo.component || 'model';
         const myPart = myParts[myName] || (myParts[myName] = {});
@@ -310,7 +311,7 @@ input[type=number] { width:110px; }
         const myOrigRequest = GPUAdapter.prototype.requestDevice;
         GPUAdapter.prototype.requestDevice = async function (...myArgs) {
             const myDev = await myOrigRequest.apply(this, myArgs);
-            myDev.lost.then((myInfo) => myInfo.reason !== 'destroyed' && myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'));
+            myDev.lost.then((myInfo) => { if (myInfo.reason === 'destroyed') return; myLastLost = myInfo.reason + ' ' + String(myInfo.message); myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'); });
             return myDev;
         };
     }
@@ -395,6 +396,7 @@ input[type=number] { width:110px; }
                 const myDevice = await myAdapter.requestDevice();
                 myDevice.destroy();
                 myLog('The GPU is available again', 'my-good');
+                await new Promise((myR) => setTimeout(myR, 2000));
                 return true;
             } catch (myErr) {
                 myEl('myGenStatus').textContent = 'Waiting for the GPU to recover (' + myI + ' of 10)...';
@@ -404,7 +406,7 @@ input[type=number] { width:110px; }
         return false;
     };
     const myShrinkJob = () => {
-        const myNext = Math.max(10, Math.floor((Number(myEl('myDuration').value) || 30) / 2));
+        const myNext = Math.max(5, Math.floor((Number(myEl('myDuration').value) || 30) / 2));
         myEl('myDuration').value = myNext;
         window.mySave();
         myLog('GPU hang: the next try makes a ' + myNext + ' second song', 'my-bad');
@@ -512,6 +514,7 @@ input[type=number] { width:110px; }
     const myRunOnce = async () => {
         mySetPill('checking', 'Generating...');
         myGenerating = true;
+        myLastLost = '';
         const myStart = performance.now();
         let myLastStage = '';
         let myLastTick = 0;
@@ -565,14 +568,17 @@ input[type=number] { width:110px; }
                 if (myAbort.signal.aborted) { myEl('myGenStatus').textContent = 'Stopped.'; mySetPill(myPipe ? 'online' : '', myPipe ? 'Model ready' : 'Model not loaded'); break; }
                 console.error(myErr);
                 myLog('Attempt ' + (myTry + 1) + ' failed: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
-                if (myTry === myMax || !myIsRecoverable(myErr.message)) {
+                const myHung = /hung/i.test(myErr.message + ' ' + myLastLost);
+                const myLost = /device|DXGI/i.test(myErr.message) || !!myLastLost;
+                myLastLost = '';
+                if (myHung) myShrinkJob();
+                if (myTry === myMax || !myIsRecoverable(myErr.message + (myLost ? ' device' : ''))) {
                     myEl('myGenStatus').textContent = 'Error: ' + myErr.message + ' (see the log below)' + (/quota|storage/i.test(myErr.message) ? ' Browser storage may be full: use the storage panel to delete data.' : '');
                     mySetPill('offline', 'Error');
                     break;
                 }
-                if (/device|DXGI/i.test(myErr.message)) {
+                if (myLost) {
                     await myDropModel();
-                    if (/hung/i.test(myErr.message)) myShrinkJob();
                     if (!(await myWaitForGpu())) {
                         myEl('myGenStatus').textContent = 'The GPU did not recover. Close all Chrome windows, open the page again and try a shorter length.';
                         mySetPill('offline', 'GPU lost');
