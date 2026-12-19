@@ -13,3 +13,6 @@ You can use another LLM to generate the Lyrics.
 I suggest my ollama or webGPU page at  https://webmcu-ai.github.io/local-agentic-web/index.html
 
 
+
+If having memory issues in chrome try ```shift-esc``` to see what is happening.  ```ctrl-shift-i``` is for the console on windows and linux.
+
