@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v005</title>
+<title>ACE-Step Music in the Browser — v006</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -68,7 +68,7 @@ input[type=number] { width:110px; }
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v005</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v006</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -109,6 +109,13 @@ input[type=number] { width:110px; }
             <h4>Freeing browser space</h4>
             <ul>
                 <li>Use the Browser storage panel at the bottom. Refresh the list, unload the model, then delete what you no longer need. Deleting only affects this page's address, and the model downloads again next time.</li>
+            </ul>
+            <h4>Windows GPU time limit (DXGI_ERROR_DEVICE_HUNG)</h4>
+            <ul>
+                <li>Windows resets the GPU when one job runs about 2 seconds without a break (called TDR). A long job or a slow GPU can hit it. After a hang the page makes the job shorter, waits for the GPU to recover, then retries.</li>
+                <li>Start with a short length, then raise it. Turn on <code>chrome://flags/#enable-unsafe-webgpu</code> (faster kernels). In Windows Settings, System, Display, Graphics, set Chrome to High performance so it uses the strong GPU.</li>
+                <li>Advanced, your own computer only: the registry values <code>TdrDelay</code> and <code>TdrDdiDelay</code> (HKLM\\SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers, DWORD, for example 30) allow longer GPU jobs after a restart. It needs administrator rights, and a real hang will then freeze the screen for longer.</li>
+                <li>If the GPU does not recover, close all Chrome windows and open the page again.</li>
             </ul>
             <h4>GPU memory modes (new in v005)</h4>
             <ul>
@@ -294,7 +301,7 @@ input[type=number] { width:110px; }
         try {
             const myAdapter = await navigator.gpu.requestAdapter();
             const myI = myAdapter.info || {};
-            const myText = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB';
+            const myText = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB' + (navigator.deviceMemory ? ', RAM reported ' + navigator.deviceMemory + ' GB (browsers cap this at 8)' : '');
             myEl('myGpuInfo').textContent = 'GPU: ' + myText;
             myLog('GPU: ' + myText);
         } catch (myErr) { myLog('GPU info failed: ' + myErr.message, 'my-bad'); }
@@ -303,7 +310,7 @@ input[type=number] { width:110px; }
         const myOrigRequest = GPUAdapter.prototype.requestDevice;
         GPUAdapter.prototype.requestDevice = async function (...myArgs) {
             const myDev = await myOrigRequest.apply(this, myArgs);
-            myDev.lost.then((myInfo) => myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'));
+            myDev.lost.then((myInfo) => myInfo.reason !== 'destroyed' && myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'));
             return myDev;
         };
     }
@@ -381,6 +388,27 @@ input[type=number] { width:110px; }
         }
     };
 
+    const myWaitForGpu = async () => {
+        for (let myI = 1; myI <= 10; myI++) {
+            try {
+                const myAdapter = await navigator.gpu.requestAdapter();
+                const myDevice = await myAdapter.requestDevice();
+                myDevice.destroy();
+                myLog('The GPU is available again', 'my-good');
+                return true;
+            } catch (myErr) {
+                myEl('myGenStatus').textContent = 'Waiting for the GPU to recover (' + myI + ' of 10)...';
+                await new Promise((myR) => setTimeout(myR, 3000));
+            }
+        }
+        return false;
+    };
+    const myShrinkJob = () => {
+        const myNext = Math.max(10, Math.floor((Number(myEl('myDuration').value) || 30) / 2));
+        myEl('myDuration').value = myNext;
+        window.mySave();
+        myLog('GPU hang: the next try makes a ' + myNext + ' second song', 'my-bad');
+    };
     const mySetPill = (myState, myText) => { myEl('myDot').className = 'my-dot ' + myState; myEl('myPillText').textContent = myText; };
     const mySetButtons = () => {
         myEl('myLoadBtn').disabled = myBusy || !!myPipe;
@@ -486,6 +514,7 @@ input[type=number] { width:110px; }
         myGenerating = true;
         const myStart = performance.now();
         let myLastStage = '';
+        let myLastTick = 0;
         const mySeed = Number(myEl('mySeed').value) || 0;
         myLog('Generate started: ' + myEl('myDuration').value + ' s, seed ' + mySeed);
         const myOptions = {
@@ -497,7 +526,15 @@ input[type=number] { width:110px; }
             signal: myAbort.signal,
             progress_callback: (myStage, myStep, myTotal) => {
                 if (myStage !== myLastStage) { myLastStage = myStage; myLog('Stage: ' + myStage); }
-                myEl('myGenStatus').textContent = (myStage === 'denoise' && myStep !== undefined) ? 'Composing: step ' + myStep + ' of ' + myTotal : 'Stage: ' + myStage;
+                const myNow = performance.now();
+                if (myStage === 'denoise' && myStep !== undefined) {
+                    const mySecs = myLastTick ? (myNow - myLastTick) / 1000 : 0;
+                    myEl('myGenStatus').textContent = 'Composing: step ' + myStep + ' of ' + myTotal + (mySecs ? ' (' + mySecs.toFixed(1) + ' s for the last step)' : '');
+                    if (mySecs > 1.5) myLog('Slow step ' + myStep + ': ' + mySecs.toFixed(1) + ' s. Steps this long can trip the Windows GPU time limit.', 'my-bad');
+                } else {
+                    myEl('myGenStatus').textContent = 'Stage: ' + myStage;
+                }
+                myLastTick = myNow;
             }
         };
         if (myEl('myBpm').value) myOptions.bpm = Number(myEl('myBpm').value);
@@ -533,7 +570,15 @@ input[type=number] { width:110px; }
                     mySetPill('offline', 'Error');
                     break;
                 }
-                if (/device|DXGI/i.test(myErr.message)) await myDropModel();
+                if (/device|DXGI/i.test(myErr.message)) {
+                    await myDropModel();
+                    if (/hung/i.test(myErr.message)) myShrinkJob();
+                    if (!(await myWaitForGpu())) {
+                        myEl('myGenStatus').textContent = 'The GPU did not recover. Close all Chrome windows, open the page again and try a shorter length.';
+                        mySetPill('offline', 'GPU lost');
+                        break;
+                    }
+                }
                 myEl('myGenStatus').textContent = 'Attempt ' + (myTry + 1) + ' failed. Retrying (' + (myTry + 2) + ' of ' + (myMax + 1) + ')...';
                 await new Promise((myR) => setTimeout(myR, 1500));
             }
