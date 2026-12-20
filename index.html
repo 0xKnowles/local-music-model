@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v007</title>
+<title>ACE-Step Music in the Browser — v008</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -68,7 +68,7 @@ input[type=number] { width:110px; }
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v007</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v008</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -119,9 +119,16 @@ input[type=number] { width:110px; }
             </ul>
             <h4>GPU memory modes (new in v005)</h4>
             <ul>
-                <li><b>Low memory</b> (default): the model is first stored in the browser's database (IndexedDB), so <b>Load model</b> does all the downloading. Generating then moves one part at a time to the GPU, with no more downloads. It needs about 12 GB of free browser space.</li>
-                <li><b>Medium</b>: the same storage, but parts stay on the GPU once used. <b>Normal</b>: everything streams straight to the GPU. It is fastest, but the whole model must fit and the weights may be fetched again later.</li>
+                <li><b>Low memory</b> (default) releases each model part after its stage, so about one part is on the GPU at a time. <b>Normal</b> keeps parts on the GPU. The library keeps its own copy of the files in browser storage in every mode, and fetches them during the first generation.</li>
                 <li>Compare with the official demo at <code>huggingface.co/spaces/webgpu-kernels/diffusers.js</code>. If it fails there too, the cause is the browser or the GPU.</li>
+            </ul>
+            <h4>v008: GPU safety and diagnostics</h4>
+            <ul>
+                <li>Load model only creates the pipeline. This library downloads the weights, uploads them to the GPU and compiles the GPU programs during the <b>first generation</b>, so that run is the heaviest. The warm-up option makes that first run a tiny one.</li>
+                <li><b>Find safe song length</b> runs 2-step test jobs from tiny upward and stops before a step could reach the Windows 2 second limit. If even the smallest test fails, job size is not the cause.</li>
+                <li>On device loss the log shows a <b>ROOT CAUSE</b> line. Errors about mapAsync or "context lost its device" after it are consequences.</li>
+                <li>The three hide options remove experimental GPU features before the library asks for them, so it uses generic programs. They are slower and are mainly a test for GPUs that hang with the browser flag on.</li>
+                <li>Memory modes: this library has no device_map option. The only difference between the modes is whether each part is released after its stage. Low memory does not make any single step lighter, so it cannot fix a time-out.</li>
             </ul>
             <h4>Speed, memory and browsers</h4>
             <ul>
@@ -142,7 +149,7 @@ input[type=number] { width:110px; }
             <label>Model (Diffusers.js, ACE-Step 1.5 XL Turbo, about 10.9 GB, MIT license)</label>
             <div class="my-note" id="myModelName" style="margin:0;color:var(--text-primary);font-size:0.78rem;"></div>
         </div>
-        <div class="my-field"><label for="myMode">GPU memory mode (set before loading)</label><select id="myMode" onchange="mySave()"><option value="offload">Low memory: stored in the browser, one part on the GPU at a time (slower, safest)</option><option value="cpu">Medium: stored in the browser, parts stay on the GPU once used</option><option value="gpu">Normal: everything on the GPU (fastest, needs lots of GPU memory)</option></select></div>
+        <div class="my-field"><label for="myMode">GPU memory mode (set before loading)</label><select id="myMode" onchange="mySave()"><option value="offload">Low memory: release each part after its stage (slower, uses less GPU memory)</option><option value="cpu">Same as Normal in this library version (kept so saved settings still work)</option><option value="gpu">Normal: parts stay on the GPU once used (fastest, needs more GPU memory)</option></select></div>
         <button class="my-btn" onclick="myCheckComputer()">Check my computer</button>
         <button class="my-btn my-btn-primary" id="myLoadBtn" onclick="myLoadModel()">⚙ Load model</button>
         <button class="my-btn" id="myUnloadBtn" onclick="myUnloadModel()" disabled>Unload model</button>
@@ -152,6 +159,23 @@ input[type=number] { width:110px; }
     <div class="my-status" id="myLoadStatus">Not loaded.</div>
     <div class="my-note">Your lyrics and songs stay on this computer. Nothing is sent to a server.</div>
     <div class="my-note" id="myGpuInfo"></div>
+</div>
+
+<div class="my-panel">
+    <h2>GPU safety and diagnostics (v008)</h2>
+    <div class="my-row">
+        <button class="my-btn my-btn-sm" onclick="myGpuReport()">GPU report</button>
+        <button class="my-btn my-btn-sm" onclick="myGpuSpeedTest()">GPU speed test</button>
+        <button class="my-btn my-btn-sm" id="myFindBtn" onclick="myFindSafe()" disabled>Find safe song length (test jobs)</button>
+        <button class="my-btn my-btn-sm" onclick="myApplyKnownSafe()">Use saved safe song length</button>
+    </div>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myWarm" onchange="mySave()"> After loading, run a tiny warm-up job (downloads the weights and tests every stage with minimal GPU work)</label>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myHideMatrix" onchange="mySave()"> Hide the experimental GPU "subgroup matrix" feature from the library (reload the model after changing)</label>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myHideSubgroups" onchange="mySave()"> Hide the "subgroups" GPU features from the library (reload the model after changing)</label>
+    <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myHideF16" onchange="mySave()"> Hide "shader-f16" (half precision) from the library (reload the model after changing)</label>
+    <div class="my-status" id="myDiagStatus"></div>
+    <div class="my-note" id="myCrumbNote"></div>
+    <div class="my-note">If the GPU is lost the page unloads the model, checks that the GPU answers, then rebuilds the model as a new pipeline. After the first hang it changes one thing at a time (first the hide options if the GPU offers those features, then the song length) and logs what it changed.</div>
 </div>
 
 <div class="my-panel">
@@ -232,12 +256,26 @@ input[type=number] { width:110px; }
     let myLoadAbort = null;
     let mySongCount = 0;
     let myLoadParts = {};
+    let myT0 = 0;
+    let myEpoch = 0;
+    let myPipeValid = false;
+    let myLostInfo = null;
+    let myLast = { stage: '', step: 0, t: 0 };
+    let myMem = { live: 0, peak: 0, where: '' };
+    let myBeat = null;
+    let myWatch = false;
+    let myRunSteps = [];
+    let mySecPerCost = 0;
+    let myProbePer = 0;
+    let myHangCount = 0;
+    let myAdapterFeatures = [];
+    let myAdapterLabel = '';
 
     const myEl = (myId) => document.getElementById(myId);
     const myEsc = (myText) => String(myText).replace(/[&<>"]/g, (myC) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[myC]));
     const myLog = (myText, myClass) => {
         const myBox = myEl('myLogBox');
-        myBox.insertAdjacentHTML('beforeend', '<div class="' + (myClass || '') + '">' + new Date().toLocaleTimeString() + ' ' + myEsc(myText) + '</div>');
+        myBox.insertAdjacentHTML('beforeend', '<div class="' + (myClass || '') + '">' + new Date().toLocaleTimeString() + (myT0 && myGenerating ? ' [+' + ((performance.now() - myT0) / 1000).toFixed(1) + 's]' : '') + ' ' + myEsc(myText) + '</div>');
         while (myBox.children.length > 300) myBox.removeChild(myBox.firstChild);
         myBox.scrollTop = myBox.scrollHeight;
     };
@@ -261,7 +299,7 @@ input[type=number] { width:110px; }
             throw myErr;
         }
     };
-    window.addEventListener('unhandledrejection', (myE) => myLog('Unhandled error: ' + ((myE.reason && myE.reason.message) || myE.reason), 'my-bad'));
+    window.addEventListener('unhandledrejection', (myE) => { const myM = String((myE.reason && myE.reason.message) || myE.reason); myLog((/mapAsync|Device was lost|lost its device/i.test(myM) ? 'Secondary error after device loss (not the cause): ' : 'Unhandled error: ') + myM, 'my-bad'); });
     window.addEventListener('error', (myE) => myLog('Page error: ' + myE.message, 'my-bad'));
 
     let myParts = {};
@@ -270,7 +308,10 @@ input[type=number] { width:110px; }
     const myUpdateParts = (myInfo) => {
         const myName = myInfo.component || 'model';
         const myPart = myParts[myName] || (myParts[myName] = {});
-        if (myInfo.phase !== myPart.phase) myLog(myName + ': ' + myInfo.phase + (myGenerating ? ' (during generation)' : ''));
+        if (myInfo.phase !== myPart.phase) myLog(myName + ': ' + myInfo.phase + (myGenerating ? ' (during generation)' : '') + (myInfo.gpuLiveBytes !== undefined ? ' | GPU ' + (myInfo.gpuLiveBytes / 1e9).toFixed(2) + ' GB live, peak ' + ((myInfo.gpuPeakBytes || 0) / 1e9).toFixed(2) + ' GB' : ''));
+        if (myInfo.gpuLiveBytes !== undefined) myMem = { live: myInfo.gpuLiveBytes, peak: myInfo.gpuPeakBytes || 0, where: myName + ' ' + myInfo.phase };
+        if (myGenerating && myInfo.phase === 'loaded') { myLast.t = performance.now(); myWatch = true; }
+        else if (myInfo.phase === 'open' || myInfo.phase === 'download') myWatch = false;
         Object.assign(myPart, { phase: myInfo.phase, loaded: myInfo.loaded, total: myInfo.total, fromCache: myInfo.fromCache });
         if (myInfo.gpuLiveBytes !== undefined) myEl('myGpuMem').textContent = 'GPU memory in use: ' + (myInfo.gpuLiveBytes / 1e9).toFixed(2) + ' GB' + (myInfo.gpuPeakBytes !== undefined ? ', peak ' + (myInfo.gpuPeakBytes / 1e9).toFixed(2) + ' GB' : '');
         if (myPart.total && myPart.loaded >= myPart.total && !myPart.done) { myPart.done = true; myLog('Finished ' + myName + ' (' + (myPart.total / 1e6).toFixed(0) + ' MB)', 'my-good'); }
@@ -290,28 +331,339 @@ input[type=number] { width:110px; }
     };
     window.myCopyLog = () => { navigator.clipboard.writeText(myEl('myLogBox').innerText); };
     window.myClearLog = () => { myEl('myLogBox').innerHTML = ''; };
+    const MY_UNIT = 'song length';
+    const MY_TIERS = [5, 8, 12, 16, 24, 32, 48, 60].map((myS) => ({ seconds: myS }));
+    const myReadSettings = () => ({ seconds: Number(myEl('myDuration').value) || 30 });
+    const myApplySettings = (myS) => { myEl('myDuration').value = myS.seconds; window.mySave(); };
+    const myDescribe = (myS) => myS.seconds + ' s song';
+    const myCostOf = (myS) => 2 * 4e9 * Math.ceil(myS.seconds * 25 / 2);
+    const myTestOptions = (myS, myFull) => {
+        const myO = { prompt: myEl('myPrompt').value, lyrics: '[Verse]\nla la la', audio_duration: myS.seconds, vocal_language: myEl('myLang').value, num_inference_steps: 2, generator: new myLib.Generator().manual_seed(Number(myEl('mySeed').value) || 0), signal: myAbort.signal, progress_callback: myProgress };
+        if (!myFull) myO.output_type = 'latent';
+        return myO;
+    };
+    const MY_KIND = 'music';
+    const MY_CRUMB = 'myCrumbV008' + MY_KIND;
+    const MY_SAFE = 'mySafeV008' + MY_KIND;
+    const MY_MATRIX = 'chromium-experimental-subgroup-matrix';
+    const myRawRequest = window.GPUAdapter ? GPUAdapter.prototype.requestDevice : null;
+    const myNap = (myMs) => new Promise((myR) => setTimeout(myR, myMs));
+    const myWithTimeout = async (myPromise, myMs, myLabel) => {
+        let myTimer;
+        const myTimeout = new Promise((myOk, myNo) => { myTimer = setTimeout(() => myNo(new Error(myLabel + ' timed out after ' + myMs + ' ms')), myMs); });
+        try { return await Promise.race([myPromise, myTimeout]); } finally { clearTimeout(myTimer); }
+    };
+    const myBlocked = () => {
+        const myList = [];
+        if (myEl('myHideMatrix').checked) myList.push(MY_MATRIX);
+        if (myEl('myHideSubgroups').checked) myList.push('subgroups', 'subgroup-size-control');
+        if (myEl('myHideF16').checked) myList.push('shader-f16');
+        return myList;
+    };
+    const myMemText = () => (myMem.live / 1e9).toFixed(2) + ' GB live, ' + (myMem.peak / 1e9).toFixed(2) + ' GB peak' + (myMem.where ? ' (at ' + myMem.where + ')' : '');
+    const myCrumb = (myState, myExtra) => {
+        try { localStorage.setItem(MY_CRUMB, JSON.stringify({ state: myState, extra: myExtra || '', stage: myLast.stage, step: myLast.step, at: new Date().toISOString(), settings: myReadSettings(), hidden: myBlocked(), mode: myEl('myMode').value, mem: myMemText() })); } catch (myErr) {}
+    };
+    const myShowCrumb = () => {
+        try {
+            const myC = JSON.parse(localStorage.getItem(MY_CRUMB) || 'null');
+            if (!myC) return;
+            if (myC.state === 'running' || myC.state === 'lost') {
+                const myText = 'The last session on this browser did not end cleanly (' + myC.state + ' at ' + myC.at + ', stage "' + myC.stage + '"' + (myC.step ? ' step ' + myC.step : '') + ', settings ' + JSON.stringify(myC.settings) + ', hidden GPU features: ' + ((myC.hidden || []).join(', ') || 'none') + ', GPU memory ' + myC.mem + '). If the whole browser or the GPU process crashed, that is where it happened.';
+                myEl('myCrumbNote').textContent = myText;
+                myLog(myText, 'my-bad');
+            }
+            localStorage.setItem(MY_CRUMB, JSON.stringify(Object.assign(myC, { state: 'reported' })));
+        } catch (myErr) {}
+    };
+
+    const myOnLost = (myInfo, myWhich) => {
+        if (myInfo.reason === 'destroyed') return;
+        const myNow = performance.now();
+        const myMsg = String(myInfo.message);
+        myLog('GPU device lost: ' + myInfo.reason + ' ' + myMsg.slice(0, 200), 'my-bad');
+        if (myWhich !== myEpoch) { myLog('(That device belonged to the older pipeline #' + myWhich + ', so it does not touch the current pipeline #' + myEpoch + '.)'); return; }
+        const mySince = myLast.t ? (myNow - myLast.t) / 1000 : null;
+        myLostInfo = { reason: myInfo.reason, message: myMsg, stage: myLast.stage, step: myLast.step, since: mySince };
+        myLastLost = myInfo.reason + ' ' + myMsg;
+        myPipeValid = false;
+        const myHungText = /HUNG/i.test(myMsg) ? 'DXGI_ERROR_DEVICE_HUNG: Windows reset the GPU because it did not answer in time (the default limit is about 2 s for one piece of GPU work)' : myInfo.reason;
+        myLog('ROOT CAUSE: the GPU device was lost (' + myHungText + '). Last progress: stage "' + myLast.stage + '"' + (myLast.step ? ' step ' + myLast.step : '') + (mySince !== null ? ', ' + mySince.toFixed(1) + ' s before the loss' : '') + '. GPU memory then: ' + myMemText() + '. Errors about mapAsync or "context lost its device" that follow are consequences, not the cause.', 'my-bad');
+        myCrumb('lost', myInfo.reason);
+        mySetPill('offline', 'GPU lost');
+    };
+    const myDescribeError = async (myErr) => {
+        const myMsg = String(myErr && myErr.message) + (myErr && myErr.cause ? ' ' + (myErr.cause.message || myErr.cause) : '');
+        const mySecondary = /mapAsync|Device was lost|lost its device|device is lost/i.test(myMsg);
+        if (mySecondary && !myLostInfo) await myNap(1000);
+        const myLost = mySecondary || !!myLostInfo || /DXGI|device lost/i.test(myMsg);
+        const myHung = /hung/i.test(myMsg + ' ' + (myLostInfo ? myLostInfo.message : ''));
+        if (mySecondary) myLog('This error is a secondary effect of device loss. ' + (myLostInfo ? 'The root cause is the ROOT CAUSE line above.' : 'No device-lost event arrived, so the root cause is unknown.'), myLostInfo ? '' : 'my-bad');
+        else if (/out of memory|OOM|exceeds maxBufferSize|allocat/i.test(myMsg)) myLog('This looks like a GPU memory failure (allocation), not a time-out. Check the GPU memory lines above and use the Low memory mode.', 'my-bad');
+        myLostInfo = null;
+        return { lost: myLost, hung: myHung };
+    };
+
+    const myBeginRun = () => { myGenerating = true; myLostInfo = null; myLastLost = ''; myT0 = performance.now(); myLast = { stage: '', step: 0, t: myT0 }; myRunSteps = []; myWatch = false; };
+    const myStopBeat = () => { if (myBeat) clearInterval(myBeat); myBeat = null; };
+    const myStartBeat = () => {
+        myStopBeat();
+        let myShown = 0;
+        myBeat = setInterval(() => {
+            if (!myWatch || !myLast.t) { myShown = 0; return; }
+            const mySec = (performance.now() - myLast.t) / 1000;
+            if (mySec < 1) { myShown = 0; return; }
+            const myWhole = Math.floor(mySec);
+            if (myWhole > myShown && (myWhole <= 12 || myWhole % 10 === 0)) {
+                myShown = myWhole;
+                myLog('Waiting for the GPU: ' + myWhole + ' s since ' + (myLast.step ? 'step ' + myLast.step : 'the weights were loaded for stage "' + myLast.stage + '"') + ' with no progress event' + (myWhole >= 2 ? ' (Windows stops one GPU job after about 2 s)' : ''), myWhole >= 2 ? 'my-bad' : '');
+            }
+        }, 250);
+    };
+    const myProgress = (myStage, myStep, myTotal) => {
+        const myNow = performance.now();
+        const myGap = myLast.t ? (myNow - myLast.t) / 1000 : 0;
+        if (myStage !== myLast.stage) {
+            myLog('Stage: ' + myStage + (myLast.stage ? ' (stage "' + myLast.stage + '" took ' + myGap.toFixed(1) + ' s)' : ''));
+            myCrumb('running');
+        }
+        if (myStage === 'denoise' && myStep !== undefined) {
+            myRunSteps.push(myGap);
+            myLog('Step ' + myStep + ' of ' + myTotal + ': ' + myGap.toFixed(2) + ' s' + (myStep === 1 ? ' (includes first-run set-up such as program compiling)' : ''), myGap > 1.5 ? 'my-bad' : '');
+            myEl('myGenStatus').textContent = 'Composing: step ' + myStep + ' of ' + myTotal + ' (' + myGap.toFixed(1) + ' s for the last step)';
+        } else {
+            myEl('myGenStatus').textContent = 'Stage: ' + myStage;
+        }
+        myLast = { stage: myStage, step: myStep || 0, t: myNow };
+        myCrumb('running');
+    };
+    const myEstimateStep = () => { const myPer = mySecPerCost || myProbePer; return myPer ? myCostOf(myReadSettings()) * myPer : 0; };
+    const myNoteSpeed = () => {
+        if (myRunSteps.length < 2) return;
+        const myRest = myRunSteps.slice(1);
+        mySecPerCost = (myRest.reduce((myA, myB) => myA + myB, 0) / myRest.length) / myCostOf(myReadSettings());
+    };
+    const myLogRunStart = (myText) => {
+        myLog(myText + ' | pipeline #' + myEpoch + ' | memory mode ' + myEl('myMode').value + ' | hidden GPU features: ' + (myBlocked().join(', ') || 'none'));
+        const myEst = myEstimateStep();
+        if (myEst) myLog('Rough estimate for one step with these settings: ' + myEst.toFixed(1) + ' s (an estimate from an earlier measurement, not a promise; the Windows limit is about 2 s)', myEst > 1.5 ? 'my-bad' : '');
+        myCrumb('running');
+        myStartBeat();
+    };
+    const myEndRun = (mySeconds) => {
+        myCrumb('done');
+        myNoteSpeed();
+        myEl('myGenStatus').textContent = 'Done in ' + mySeconds + ' seconds.';
+        mySetPill('online', 'Model ready');
+        myLog('Run finished. GPU memory: ' + myMemText() + '. Step times (s): ' + myRunSteps.map((myV) => myV.toFixed(2)).join(', '), 'my-good');
+    };
+
+    const myGpuHealth = async () => {
+        if (!navigator.gpu || !myRawRequest) return false;
+        let myDevice = null;
+        try {
+            const myAdapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+            if (!myAdapter) return false;
+            myDevice = await myRawRequest.call(myAdapter, {});
+            const myBuf = myDevice.createBuffer({ size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+            const myRead = myDevice.createBuffer({ size: 16, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+            const myCode = '@group(0) @binding(0) var<storage, read_write> d: array<u32>; @compute @workgroup_size(4) fn main(@builtin(global_invocation_id) i: vec3<u32>) { d[i.x] = i.x + 7u; }';
+            const myPipeline = myDevice.createComputePipeline({ layout: 'auto', compute: { module: myDevice.createShaderModule({ code: myCode }), entryPoint: 'main' } });
+            const myBind = myDevice.createBindGroup({ layout: myPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: myBuf } }] });
+            const myEnc = myDevice.createCommandEncoder();
+            const myPass = myEnc.beginComputePass();
+            myPass.setPipeline(myPipeline); myPass.setBindGroup(0, myBind); myPass.dispatchWorkgroups(1); myPass.end();
+            myEnc.copyBufferToBuffer(myBuf, 0, myRead, 0, 16);
+            myDevice.queue.submit([myEnc.finish()]);
+            await myRead.mapAsync(GPUMapMode.READ);
+            const myOk = new Uint32Array(myRead.getMappedRange())[3] === 10;
+            myRead.unmap();
+            return myOk;
+        } catch (myErr) {
+            myLog('GPU health check failed: ' + myErr.message, 'my-bad');
+            return false;
+        } finally {
+            try { if (myDevice) myDevice.destroy(); } catch (myErr2) {}
+        }
+    };
+    const myEscalate = async () => {
+        myHangCount++;
+        let myChange = '';
+        if (myAdapterFeatures.includes(MY_MATRIX) && !myEl('myHideMatrix').checked) { myEl('myHideMatrix').checked = true; myChange = 'hiding the experimental subgroup-matrix feature (the library then uses its generic kernels)'; }
+        else if (myAdapterFeatures.includes('subgroups') && !myEl('myHideSubgroups').checked) { myEl('myHideSubgroups').checked = true; myChange = 'hiding the subgroups features'; }
+        if (!myChange) { myShrinkJob(); return; }
+        window.mySave();
+        myLog('Hang number ' + myHangCount + ': one change for the next try, so its effect can be seen: ' + myChange + '. The job size is unchanged this time.', 'my-bad');
+    };
+
+    const myTierRun = async (myTier, myFull) => {
+        myBeginRun();
+        myLog('Test job: ' + myDescribe(myTier) + ', 2 steps' + (myFull ? '' : ', no decoding'));
+        myCrumb('running');
+        myStartBeat();
+        try { await myPipe(myTestOptions(myTier, myFull)); } finally { myStopBeat(); }
+        const myOk = myRunSteps.length > 1 ? myRunSteps[myRunSteps.length - 1] : (myRunSteps[0] || 0);
+        myCrumb('done');
+        return myOk;
+    };
+    const myWarmUp = async () => {
+        if (!myEl('myWarm').checked) return;
+        myAbort = new AbortController();
+        myEl('myLoadStatus').textContent = 'Running a tiny warm-up job: it downloads the weights (the library only fetches them on the first run) and tests every stage with minimal GPU work...';
+        myLog('Warm-up job: smallest test size. Nothing is downloaded by Load model itself, so this first call is where the downloads, GPU upload and program compiling happen.');
+        const myTime = await myTierRun(MY_TIERS[0], true);
+        myLog('Warm-up finished. GPU memory: ' + myMemText() + '. Last step ' + myTime.toFixed(2) + ' s', 'my-good');
+    };
+    window.myFindSafe = async () => {
+        if (!myPipe || myBusy) return;
+        myBusy = true; myAbort = new AbortController(); mySetButtons();
+        let myBest = null; let myBestSecs = 0; let myPer = 0; let myWhy = '';
+        try {
+            for (let myI = 0; myI < MY_TIERS.length; myI++) {
+                const myTier = MY_TIERS[myI];
+                if (myPer && myCostOf(myTier) * myPer > 1.2) { myWhy = myDescribe(myTier) + ' is predicted at ' + (myCostOf(myTier) * myPer).toFixed(1) + ' s per step, over the 1.2 s test limit, so it was not run'; break; }
+                myEl('myDiagStatus').textContent = 'Testing ' + myDescribe(myTier) + ' (' + (myI + 1) + ' of ' + MY_TIERS.length + ')...';
+                const mySecs = await myTierRun(myTier, false);
+                myPer = mySecs / myCostOf(myTier);
+                myLog('Test ' + (myI + 1) + ' (' + myDescribe(myTier) + '): ' + mySecs.toFixed(2) + ' s per step', mySecs > 0.8 ? 'my-bad' : 'my-good');
+                if (mySecs > 0.8) { myWhy = myDescribe(myTier) + ' took ' + mySecs.toFixed(2) + ' s per step, over the 0.8 s safety margin'; break; }
+                myBest = myTier; myBestSecs = mySecs;
+            }
+            if (!myWhy) myWhy = 'every test size passed, so the largest size in this test is the limit of the test, not of the GPU';
+            if (myPer) mySecPerCost = myPer;
+            if (myBest) {
+                myApplySettings(myBest);
+                try {
+                    const myAll = JSON.parse(localStorage.getItem(MY_SAFE) || '{}');
+                    myAll[myAdapterLabel || 'unknown'] = { settings: myBest, step: myBestSecs, hidden: myBlocked(), at: new Date().toISOString() };
+                    localStorage.setItem(MY_SAFE, JSON.stringify(myAll));
+                } catch (myErr) {}
+                myEl('myDiagStatus').textContent = 'Safe ' + MY_UNIT + ' found: ' + myDescribe(myBest) + ' (' + myBestSecs.toFixed(2) + ' s per step). It is now in the form. Stopped because ' + myWhy + '.';
+                myLog('Safe ' + MY_UNIT + ': ' + myDescribe(myBest) + '. Stopped because ' + myWhy, 'my-good');
+            } else {
+                myEl('myDiagStatus').textContent = 'Even the smallest test needs more than 0.8 s per step on this GPU. Job size alone cannot fix it here.';
+                myLog('No test size passed. ' + myWhy, 'my-bad');
+            }
+        } catch (myErr) {
+            if (myAbort && myAbort.signal.aborted) { myEl('myDiagStatus').textContent = 'Stopped.'; }
+            else {
+                console.error(myErr);
+                myLog('Test failed: ' + myErr.message, 'my-bad');
+                const myK = await myDescribeError(myErr);
+                if (myK.lost) {
+                    await myDropModel();
+                    if (!myBest) myLog('The smallest test size failed too. That is evidence that job size is NOT the main cause; the cause is more likely a GPU program/driver problem or memory pressure. See the options in the diagnostics panel.', 'my-bad');
+                    myCrumb('lost', myErr.message);
+                    mySetPill('offline', 'GPU lost');
+                    myEl('myDiagStatus').textContent = 'The GPU was lost during a test. The model was unloaded. Click Load model and try again.';
+                }
+                if (myK.hung) await myEscalate();
+            }
+        }
+        myGenerating = false; myBusy = false; myAbort = null; mySetButtons();
+    };
+    window.myApplyKnownSafe = () => {
+        try {
+            const myAll = JSON.parse(localStorage.getItem(MY_SAFE) || '{}');
+            const myRec = myAll[myAdapterLabel || 'unknown'];
+            if (!myRec) { myEl('myDiagStatus').textContent = 'No safe ' + MY_UNIT + ' is saved for this GPU yet. Load the model and use Find safe.'; return; }
+            myApplySettings(myRec.settings);
+            myEl('myDiagStatus').textContent = 'Applied the ' + MY_UNIT + ' saved for this GPU: ' + myDescribe(myRec.settings) + ' (' + myRec.step.toFixed(2) + ' s per step, measured ' + myRec.at + ').';
+        } catch (myErr) { myEl('myDiagStatus').textContent = 'Could not read the saved value.'; }
+    };
+
+    window.myGpuReport = async () => {
+        if (!navigator.gpu) { myLog('No WebGPU in this browser', 'my-bad'); return; }
+        const myChrome = (navigator.userAgent.match(/(Chrome|Edg)\/[\d.]+/) || ['unknown'])[0];
+        myLog('GPU report. Browser ' + myChrome + ', logical CPUs ' + (navigator.hardwareConcurrency || '?') + (navigator.deviceMemory ? ', RAM reported ' + navigator.deviceMemory + ' GB (capped at 8)' : ''));
+        for (const myPref of ['high-performance', 'low-power']) {
+            try {
+                const myAdapter = await navigator.gpu.requestAdapter({ powerPreference: myPref });
+                if (!myAdapter) { myLog(myPref + ' adapter: none'); continue; }
+                const myI = myAdapter.info || {};
+                myLog(myPref + ' adapter: ' + ([myI.vendor, myI.architecture, myI.device, myI.description].filter(Boolean).join(' ') || 'no description') + (myAdapter.isFallbackAdapter ? ' (SOFTWARE fallback, very slow)' : ''));
+                if (myPref !== 'high-performance') continue;
+                const myFeatures = Array.from(myAdapter.features);
+                myLog('Features (the library asks for shader-f16, subgroups, subgroup-size-control and ' + MY_MATRIX + ' when present): ' + myFeatures.join(', '));
+                if (myFeatures.includes(MY_MATRIX)) myLog('The experimental subgroup-matrix feature is available, which normally means chrome://flags/#enable-unsafe-webgpu is on. The library then uses experimental kernels. Test with the hide option if the GPU hangs.', 'my-bad');
+                const myL = myAdapter.limits;
+                myLog('Limits: maxBufferSize ' + (myL.maxBufferSize / 1e9).toFixed(2) + ' GB, maxStorageBufferBindingSize ' + (myL.maxStorageBufferBindingSize / 1e9).toFixed(2) + ' GB, maxComputeInvocationsPerWorkgroup ' + myL.maxComputeInvocationsPerWorkgroup + ', maxComputeWorkgroupStorageSize ' + myL.maxComputeWorkgroupStorageSize + ', maxComputeWorkgroupsPerDimension ' + myL.maxComputeWorkgroupsPerDimension);
+            } catch (myErr) { myLog(myPref + ' adapter check failed: ' + myErr.message, 'my-bad'); }
+        }
+        myLog('WebGPU cannot report free GPU memory. The "GPU memory" lines in this log count only the buffers the library itself created.');
+    };
+    window.myGpuSpeedTest = async () => {
+        if (!navigator.gpu || !myRawRequest || myBusy) return;
+        myBusy = true; mySetButtons();
+        let myDevice = null; let myLostText = '';
+        try {
+            const myAdapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+            myDevice = await myRawRequest.call(myAdapter, {});
+            myDevice.lost.then((myI) => { if (myI.reason !== 'destroyed') myLostText = myI.message; });
+            const myCount = 1 << 20;
+            const myBuf = myDevice.createBuffer({ size: myCount * 4, usage: GPUBufferUsage.STORAGE });
+            const myUni = myDevice.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+            const myCode = '@group(0) @binding(0) var<storage, read_write> d: array<f32>; @group(0) @binding(1) var<uniform> p: vec4<u32>; @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3<u32>) { var a = f32(g.x) * 0.001; var b = 1.0001; for (var i = 0u; i < p.x; i = i + 1u) { a = fma(a, b, 0.5); b = fma(b, 0.9999, 0.0001); } d[g.x] = a + b; }';
+            const myPipeline = myDevice.createComputePipeline({ layout: 'auto', compute: { module: myDevice.createShaderModule({ code: myCode }), entryPoint: 'main' } });
+            const myBind = myDevice.createBindGroup({ layout: myPipeline.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: myBuf } }, { binding: 1, resource: { buffer: myUni } }] });
+            let myIters = 200; let myMs = 0;
+            for (let myI = 0; myI < 20; myI++) {
+                myDevice.queue.writeBuffer(myUni, 0, new Uint32Array([myIters, 0, 0, 0]));
+                const myEnc = myDevice.createCommandEncoder();
+                const myPass = myEnc.beginComputePass();
+                myPass.setPipeline(myPipeline); myPass.setBindGroup(0, myBind); myPass.dispatchWorkgroups(myCount / 64); myPass.end();
+                const myStart = performance.now();
+                myDevice.queue.submit([myEnc.finish()]);
+                await myDevice.queue.onSubmittedWorkDone();
+                myMs = performance.now() - myStart;
+                if (myMs >= 250) break;
+                myIters *= 2;
+            }
+            const myGflops = (myCount * myIters * 4) / (myMs / 1000) / 1e9;
+            myProbePer = 1 / (myGflops * 1e9 * 0.3);
+            const myEst = myEstimateStep();
+            myLog('GPU speed test: about ' + myGflops.toFixed(0) + ' GFLOPS in a simple float32 loop (one job of ' + myMs.toFixed(0) + ' ms). Real model programs usually reach well under half of that (assumed 30%, unverified).' + (myEst ? ' Rough estimate for one step with the current settings: ' + myEst.toFixed(1) + ' s.' : ''), 'my-good');
+            myEl('myDiagStatus').textContent = 'Speed test: about ' + myGflops.toFixed(0) + ' GFLOPS.' + (myEst ? ' Estimated step with current settings: ' + myEst.toFixed(1) + ' s (rough).' : '');
+            if (myLostText) myLog('The device was lost during the speed test: ' + myLostText, 'my-bad');
+        } catch (myErr) {
+            myLog('Speed test failed: ' + myErr.message + (myLostText ? ' | device lost: ' + myLostText : ''), 'my-bad');
+        } finally {
+            try { if (myDevice) myDevice.destroy(); } catch (myErr2) {}
+        }
+        myBusy = false; mySetButtons();
+    };
 
     window.mySafeSettings = () => {
         myEl('myMode').value = 'offload'; myEl('myNoHttpCache').checked = true;
         myEl('myDuration').value = 30; myEl('myRetries').value = 2;
+        if (myAdapterFeatures.includes(MY_MATRIX)) myEl('myHideMatrix').checked = true;
         window.mySave();
         myEl('myGenStatus').textContent = 'Safe settings applied.' + (myPipe ? ' Unload and reload the model so the memory mode takes effect.' : '');
     };
     const myShowGpu = async () => {
         if (!navigator.gpu) return;
         try {
-            const myAdapter = await navigator.gpu.requestAdapter();
+            const myAdapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+            if (!myAdapter) { myEl('myGpuInfo').textContent = 'GPU: no adapter returned'; return; }
             const myI = myAdapter.info || {};
-            const myText = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB' + (navigator.deviceMemory ? ', RAM reported ' + navigator.deviceMemory + ' GB (browsers cap this at 8)' : '');
+            myAdapterFeatures = Array.from(myAdapter.features);
+            myAdapterLabel = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') || 'unknown';
+            const myText = myAdapterLabel + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB' + (navigator.deviceMemory ? ', RAM reported ' + navigator.deviceMemory + ' GB (browsers cap this at 8)' : '');
             myEl('myGpuInfo').textContent = 'GPU: ' + myText;
-            myLog('GPU: ' + myText);
+            myLog('GPU: ' + myText + (myAdapterFeatures.includes(MY_MATRIX) ? ' | experimental subgroup-matrix feature is available' : ''));
         } catch (myErr) { myLog('GPU info failed: ' + myErr.message, 'my-bad'); }
     };
     if (window.GPUAdapter) {
-        const myOrigRequest = GPUAdapter.prototype.requestDevice;
         GPUAdapter.prototype.requestDevice = async function (...myArgs) {
-            const myDev = await myOrigRequest.apply(this, myArgs);
-            myDev.lost.then((myInfo) => { if (myInfo.reason === 'destroyed') return; myLastLost = myInfo.reason + ' ' + String(myInfo.message); myLog('GPU device lost: ' + myInfo.reason + ' ' + String(myInfo.message).slice(0, 200), 'my-bad'); });
+            const myBlockList = myBlocked();
+            const myAsked = (myArgs[0] && myArgs[0].requiredFeatures) ? Array.from(myArgs[0].requiredFeatures) : [];
+            const myHidden = myAsked.filter((myF) => myBlockList.includes(myF));
+            if (myHidden.length) myArgs[0] = Object.assign({}, myArgs[0], { requiredFeatures: myAsked.filter((myF) => !myBlockList.includes(myF)) });
+            const myDev = await myRawRequest.apply(this, myArgs);
+            const myMine = myEpoch;
+            if (myAsked.length) myLog('GPU device created for pipeline #' + myMine + '. Features: ' + (Array.from(myDev.features).join(', ') || 'none') + (myHidden.length ? ' | hidden by the v008 options: ' + myHidden.join(', ') : ''));
+            myDev.lost.then((myInfo) => myOnLost(myInfo, myMine));
+            myDev.addEventListener('uncapturederror', (myE) => myLog('WebGPU error: ' + (myE.error && myE.error.constructor ? myE.error.constructor.name : '') + ' ' + String(myE.error && myE.error.message).slice(0, 300), 'my-bad'));
             return myDev;
         };
     }
@@ -384,7 +736,7 @@ input[type=number] { width:110px; }
         const myE = await navigator.storage.estimate();
         const myFree = myE.quota - myE.usage;
         if (myFree < MY_NEED_BYTES && myE.usage < MY_NEED_BYTES * 0.8) {
-            const myOk = confirm('This memory mode stores about ' + (MY_NEED_BYTES / 1e9).toFixed(0) + ' GB in the browser, but only ' + (myFree / 1e9).toFixed(1) + ' GB is free. Delete old data in the Browser storage panel first, or choose Normal mode. Continue anyway?');
+            const myOk = confirm('The model cache needs about ' + (MY_NEED_BYTES / 1e9).toFixed(0) + ' GB in the browser, but only ' + (myFree / 1e9).toFixed(1) + ' GB is free. Delete old data in the Browser storage panel first. Continue anyway?');
             if (!myOk) throw new Error('Cancelled: not enough browser storage');
         }
     };
@@ -416,6 +768,7 @@ input[type=number] { width:110px; }
         myEl('myLoadBtn').disabled = myBusy || !!myPipe;
         myEl('myUnloadBtn').disabled = myBusy || !myPipe;
         myEl('myGenBtn').disabled = myBusy || !myPipe;
+        myEl('myFindBtn').disabled = myBusy || !myPipe;
         myEl('myStopBtn').disabled = !myBusy;
         myEl('myCancelBtn').disabled = !myBusy;
     };
@@ -425,6 +778,10 @@ input[type=number] { width:110px; }
         MY_FIELDS.forEach((myId) => { myData[myId] = myEl(myId).value; });
         myData.myMode = myEl('myMode').value;
         myData.myNoHttpCache = myEl('myNoHttpCache').checked;
+        myData.myWarm = myEl('myWarm').checked;
+        myData.myHideMatrix = myEl('myHideMatrix').checked;
+        myData.myHideSubgroups = myEl('myHideSubgroups').checked;
+        myData.myHideF16 = myEl('myHideF16').checked;
         try { localStorage.setItem(MY_KEY, JSON.stringify(myData)); } catch (myErr) {}
     };
 
@@ -434,6 +791,10 @@ input[type=number] { width:110px; }
         MY_FIELDS.forEach((myId) => { myEl(myId).value = mySaved[myId] !== undefined ? mySaved[myId] : MY_DEFAULTS[myId]; });
         myEl('myMode').value = mySaved.myMode || 'offload';
         myEl('myNoHttpCache').checked = mySaved.myNoHttpCache !== undefined ? mySaved.myNoHttpCache : true;
+        myEl('myWarm').checked = mySaved.myWarm !== undefined ? mySaved.myWarm : true;
+        myEl('myHideMatrix').checked = !!mySaved.myHideMatrix;
+        myEl('myHideSubgroups').checked = !!mySaved.myHideSubgroups;
+        myEl('myHideF16').checked = !!mySaved.myHideF16;
     };
 
     const myFillKeys = () => {
@@ -456,7 +817,8 @@ input[type=number] { width:110px; }
     };
 
     const myCreatePipe = async () => {
-        myLoadParts = {}; myParts = {};
+        myEpoch++;
+        myLoadParts = {}; myParts = {}; myMem = { live: 0, peak: 0, where: '' }; mySecPerCost = 0;
         myEl('myLoadStatus').textContent = 'Loading the Diffusers.js library...';
         if (!myLib) myLib = await import(MY_LIB_URL);
         const myCheck = await myLib.DiffusionPipeline.checkAvailability(MY_MODEL_ID);
@@ -465,9 +827,11 @@ input[type=number] { width:110px; }
         myLoadAbort = new AbortController();
         const myMode = myEl('myMode').value;
         const myLoadOptions = { progress_callback: myOnLoadProgress, signal: myLoadAbort.signal };
-        if (myMode !== 'gpu') { myLoadOptions.device_map = 'cpu'; await myCheckSpace(); }
+        await myCheckSpace();
         myPipe = await myLib.AceStepPipeline.from_pretrained(MY_MODEL_ID, myLoadOptions);
+        myPipeValid = true;
         if (myMode === 'offload') myPipe.enable_model_cpu_offload();
+        myLog('Pipeline #' + myEpoch + ' created. Memory mode "' + myMode + '": ' + (myMode === 'offload' ? 'enable_model_cpu_offload() is on, so each component is released after its stage' : 'no offload, components stay on the GPU after their stage') + '. This library has no device_map option and fetches weights only on the first generation.');
     };
     const myDropModel = async () => {
         try { if (myPipe) await myPipe.dispose(); } catch (myErr) {}
@@ -482,24 +846,38 @@ input[type=number] { width:110px; }
             mySetPill('checking', 'Loading...');
             await myCreatePipe();
             myEl('myLoadBar').style.width = '100%';
-            myEl('myLoadStatus').textContent = 'Model ready. Some weights may keep downloading during the first song.';
+            try {
+                await myWarmUp();
+            } catch (myErr) {
+                if (myAbort && myAbort.signal.aborted) { myLog('Warm-up stopped by the user'); }
+                else {
+                    myStopBeat();
+                    myLog('Warm-up failed: ' + myErr.message + '. Even the smallest job did not complete.', 'my-bad');
+                    const myK = await myDescribeError(myErr);
+                    if (myK.lost) await myDropModel();
+                    if (myK.hung) await myEscalate();
+                    throw myErr;
+                }
+            }
+            myGenerating = false;
+            myEl('myLoadStatus').textContent = 'Model ready. Weights that were not needed yet may still download during the first song.';
             myEl('myGenStatus').textContent = 'Ready. Click Generate song.';
             mySetPill('online', 'Model ready');
         } catch (myErr) {
-            myPipe = null;
+            myGenerating = false;
+            await myDropModel();
             mySetPill('offline', 'Error');
             console.error(myErr);
             myLog('Load error: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
             const myCancelled = myLoadAbort && myLoadAbort.signal.aborted;
-            myEl('myLoadStatus').textContent = myCancelled ? 'Download cancelled. Click Load model to continue; finished parts stay cached.' : 'Error: ' + myErr.message;
+            myEl('myLoadStatus').textContent = myCancelled ? 'Download cancelled. Click Load model to continue; finished parts stay cached.' : 'Error: ' + myErr.message + ' (the model was unloaded; see the log)';
         }
         myBusy = false; mySetButtons();
     };
 
     window.myUnloadModel = async () => {
         if (!myPipe || myBusy) return;
-        try { await myPipe.dispose(); } catch (myErr) {}
-        myPipe = null;
+        await myDropModel();
         myEl('myLoadBar').style.width = '0%';
         myEl('myLoadStatus').textContent = 'Not loaded. GPU memory freed.';
         myEl('myGenStatus').textContent = 'Load the model first.';
@@ -513,13 +891,8 @@ input[type=number] { width:110px; }
 
     const myRunOnce = async () => {
         mySetPill('checking', 'Generating...');
-        myGenerating = true;
-        myLastLost = '';
-        const myStart = performance.now();
-        let myLastStage = '';
-        let myLastTick = 0;
+        myBeginRun();
         const mySeed = Number(myEl('mySeed').value) || 0;
-        myLog('Generate started: ' + myEl('myDuration').value + ' s, seed ' + mySeed);
         const myOptions = {
             prompt: myEl('myPrompt').value,
             lyrics: myEl('myLyrics').value,
@@ -527,66 +900,58 @@ input[type=number] { width:110px; }
             vocal_language: myEl('myLang').value,
             generator: new myLib.Generator().manual_seed(mySeed),
             signal: myAbort.signal,
-            progress_callback: (myStage, myStep, myTotal) => {
-                if (myStage !== myLastStage) { myLastStage = myStage; myLog('Stage: ' + myStage); }
-                const myNow = performance.now();
-                if (myStage === 'denoise' && myStep !== undefined) {
-                    const mySecs = myLastTick ? (myNow - myLastTick) / 1000 : 0;
-                    myEl('myGenStatus').textContent = 'Composing: step ' + myStep + ' of ' + myTotal + (mySecs ? ' (' + mySecs.toFixed(1) + ' s for the last step)' : '');
-                    if (mySecs > 1.5) myLog('Slow step ' + myStep + ': ' + mySecs.toFixed(1) + ' s. Steps this long can trip the Windows GPU time limit.', 'my-bad');
-                } else {
-                    myEl('myGenStatus').textContent = 'Stage: ' + myStage;
-                }
-                myLastTick = myNow;
-            }
+            progress_callback: myProgress
         };
         if (myEl('myBpm').value) myOptions.bpm = Number(myEl('myBpm').value);
         if (myEl('myKey').value) myOptions.keyscale = myEl('myKey').value;
         if (myEl('myTimeSig').value) myOptions.timesignature = myEl('myTimeSig').value;
-        const { audios } = await myPipe(myOptions);
-        const mySeconds = ((performance.now() - myStart) / 1000).toFixed(1);
-        myAddSong(audios[0].toBlob(), mySeed, mySeconds);
-        myEl('myGenStatus').textContent = 'Done in ' + mySeconds + ' seconds.';
-        mySetPill('online', 'Model ready');
+        myLogRunStart('Generate started: ' + myEl('myDuration').value + ' s, seed ' + mySeed);
+        let myAudios;
+        try { myAudios = (await myPipe(myOptions)).audios; } finally { myStopBeat(); }
+        const mySeconds = ((performance.now() - myT0) / 1000).toFixed(1);
+        myAddSong(myAudios[0].toBlob(), mySeed, mySeconds);
+        myEndRun(mySeconds);
     };
 
     window.myGenerate = async () => {
         if (!myPipe || myBusy) return;
+        const myEst = myEstimateStep();
+        if (myEst > 1.8 && !confirm('Rough estimate: one step takes about ' + myEst.toFixed(1) + ' s with these settings. Windows stops the GPU after about 2 s for one piece of work, so it may hang. Continue anyway? (Cancel, then try "Find safe ' + MY_UNIT + '".)')) return;
         myBusy = true; myAbort = new AbortController(); mySetButtons();
         const myMax = Number(myEl('myRetries').value) || 0;
         for (let myTry = 0; myTry <= myMax; myTry++) {
             try {
                 if (!myPipe) {
-                    myLog('Reloading the model from the cache');
+                    myLog('Reloading the model from the cache as a new pipeline');
                     mySetPill('checking', 'Reloading...');
                     await myCreatePipe();
                 }
                 await myRunOnce();
+                myHangCount = 0;
                 break;
             } catch (myErr) {
+                myStopBeat();
                 if (myLoadAbort && myLoadAbort.signal.aborted) { await myDropModel(); myEl('myGenStatus').textContent = 'Download cancelled and model unloaded. Click Load model to continue.'; mySetPill('', 'Model not loaded'); break; }
                 if (myAbort.signal.aborted) { myEl('myGenStatus').textContent = 'Stopped.'; mySetPill(myPipe ? 'online' : '', myPipe ? 'Model ready' : 'Model not loaded'); break; }
                 console.error(myErr);
+                myGenerating = false;
                 myLog('Attempt ' + (myTry + 1) + ' failed: ' + myErr.message + (myErr.cause ? ' | cause: ' + (myErr.cause.message || myErr.cause) : ''), 'my-bad');
-                const myHung = /hung/i.test(myErr.message + ' ' + myLastLost);
-                const myLost = /device|DXGI/i.test(myErr.message) || !!myLastLost;
-                myLastLost = '';
-                if (myHung) myShrinkJob();
-                if (myTry === myMax || !myIsRecoverable(myErr.message + (myLost ? ' device' : ''))) {
-                    myEl('myGenStatus').textContent = 'Error: ' + myErr.message + ' (see the log below)' + (/quota|storage/i.test(myErr.message) ? ' Browser storage may be full: use the storage panel to delete data.' : '');
-                    mySetPill('offline', 'Error');
+                const myK = await myDescribeError(myErr);
+                myCrumb(myK.lost ? 'lost' : 'failed', myErr.message);
+                if (myK.lost) await myDropModel();
+                if (myK.hung) await myEscalate();
+                if (myTry === myMax || !myIsRecoverable(myErr.message + (myK.lost ? ' device' : ''))) {
+                    myEl('myGenStatus').textContent = (myK.lost ? 'The GPU device was lost, so the model was unloaded and the old pipeline is never reused. See ROOT CAUSE in the log. Click Load model, then Generate. ' : 'Error: ' + myErr.message + ' (see the log below)') + (/quota|storage/i.test(myErr.message) ? ' Browser storage may be full: use the storage panel to delete data.' : '');
+                    mySetPill('offline', myK.lost ? 'GPU lost' : 'Error');
                     break;
                 }
-                if (myLost) {
-                    await myDropModel();
-                    if (!(await myWaitForGpu())) {
-                        myEl('myGenStatus').textContent = 'The GPU did not recover. Close all Chrome windows, open the page again and try a shorter length.';
-                        mySetPill('offline', 'GPU lost');
-                        break;
-                    }
+                if (myK.lost && !(await myWaitForGpu())) {
+                    myEl('myGenStatus').textContent = 'The GPU did not recover. Close all Chrome windows, open the page again and try a smaller size.';
+                    mySetPill('offline', 'GPU lost');
+                    break;
                 }
                 myEl('myGenStatus').textContent = 'Attempt ' + (myTry + 1) + ' failed. Retrying (' + (myTry + 2) + ' of ' + (myMax + 1) + ')...';
-                await new Promise((myR) => setTimeout(myR, 1500));
+                await myNap(1500);
             }
         }
         myGenerating = false;
@@ -611,6 +976,7 @@ input[type=number] { width:110px; }
         myEl('myModelName').textContent = MY_MODEL_ID;
         myShowGpu();
         myShowStorage();
+        myShowCrumb();
         mySetButtons();
         if (!navigator.gpu) {
             mySetPill('offline', 'No WebGPU');
