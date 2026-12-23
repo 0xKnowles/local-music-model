@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ACE-Step Music in the Browser — v009 test</title>
+<title>ACE-Step Music in the Browser — v009 test 2</title>
 <style>
 :root {
     --bg-base:#0d1117; --bg-panel:#161b22; --bg-input:#1c2128; --bg-hover:#21262d;
@@ -68,7 +68,7 @@ input[type=number] { width:110px; }
 <body>
 
 <div class="my-header">
-    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v009 test</span></div>
+    <div><h1 style="display:inline">ACE-Step Music in the Browser</h1><span class="my-ver">v009 test 2</span></div>
     <div class="my-pill"><div class="my-dot" id="myDot"></div><span id="myPillText">Starting...</span></div>
 </div>
 
@@ -79,12 +79,18 @@ input[type=number] { width:110px; }
             <ol>
                 <li>Click <b>Load model</b>. The first time it downloads about 10.9 GB, then your browser keeps it for next time.</li>
                 <li>Leave the style and lyrics as they are and click <b>Generate song</b>.</li>
-                <li>Play the song, or click <b>Download WAV</b>. Change the words and try again.</li>
+                <li>Play the song, or click <b>Download MP3</b>. Change the words and try again.</li>
             </ol>
             <h4>Style prompt</h4>
             <ul>
                 <li>Describe the genre, instruments, mood and the singer's voice, for example <code>Intimate indie folk ballad, fingerpicked acoustic guitar, warm male vocals</code>.</li>
                 <li>BPM and Key are optional. Leave BPM empty and Key on Auto to let the model choose.</li>
+            </ul>
+            <h4>Your songs</h4>
+            <ul>
+                <li>Every finished song is saved in this browser as an MP3 with its style, lyrics and settings. <b>Use these settings</b> puts them back in the form, and the same seed makes the same song again.</li>
+                <li>The full-quality WAV is only there until you close the page, so download it first if you want it.</li>
+                <li>Clearing this site's browser data deletes the songs. Download the ones you want to keep.</li>
             </ul>
             <h4>Lyrics</h4>
             <ul>
@@ -208,6 +214,7 @@ input[type=number] { width:110px; }
         <button class="my-btn my-btn-sm" onclick="mySafeSettings()">Safe settings</button>
     </div>
     <label style="display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:0.72rem;"><input type="checkbox" id="myNoHttpCache" onchange="mySave()"> Bypass Chrome's HTTP cache for downloads (try this if you see ERR_CACHE_OPERATION_NOT_SUPPORTED)</label>
+    <div class="my-note" id="myTimeEstimate"></div>
     <div class="my-status" id="myGenStatus">Load the model first.</div>
 </div>
 
@@ -223,7 +230,7 @@ input[type=number] { width:110px; }
 </div>
 
 <div class="my-panel">
-    <h2>4 · Your songs (this session)</h2>
+    <h2>4 · Your songs (saved in this browser)</h2>
     <div id="mySongs"><div class="my-note">No songs yet.</div></div>
 </div>
 
@@ -239,6 +246,8 @@ input[type=number] { width:110px; }
 
 <script type="module">
     const MY_LIB_URL = 'https://cdn.jsdelivr.net/npm/@huggingface/diffusers@0.0.1-preview.2';
+    const MY_SONG_DB = 'my-saved-songs';
+    const MY_MP3_URL = 'https://cdn.jsdelivr.net/npm/@breezystack/lamejs@1.2.7/dist/lamejs.js';
     const MY_MODEL_ID = 'ACE-Music/acestep-v15-xl-turbo-diffusers';
     const MY_KEY = 'myMusicV001';
     const MY_NEED_BYTES = 11.5e9;
@@ -254,7 +263,6 @@ input[type=number] { width:110px; }
     let myBusy = false;
     let myAbort = null;
     let myLoadAbort = null;
-    let mySongCount = 0;
     let myLoadParts = {};
     let myT0 = 0;
     let myEpoch = 0;
@@ -266,6 +274,8 @@ input[type=number] { width:110px; }
     let myWatch = false;
     let myRunSteps = [];
     let mySecPerCost = 0;
+    const MY_STEPS = 8;
+    let myRunBefore = -1, myRunSeconds = 0, myLastStepAt = 0, myRunErrors = 0, myRunIsSong = false;
     let myProbePer = 0;
     let myHangCount = 0;
     let myAdapterFeatures = [];
@@ -404,7 +414,7 @@ input[type=number] { width:110px; }
         return { lost: myLost, hung: myHung };
     };
 
-    const myBeginRun = () => { myGenerating = true; myLostInfo = null; myLastLost = ''; myT0 = performance.now(); myLast = { stage: '', step: 0, t: myT0 }; myRunSteps = []; myWatch = false; };
+    const myBeginRun = () => { myGenerating = true; myLostInfo = null; myLastLost = ''; myT0 = performance.now(); myLast = { stage: '', step: 0, t: myT0 }; myRunSteps = []; myWatch = false; myRunBefore = -1; myRunSeconds = myReadSettings().seconds; myLastStepAt = 0; myRunErrors = 0; myRunIsSong = false; };
     const myStopBeat = () => { if (myBeat) clearInterval(myBeat); myBeat = null; };
     const myStartBeat = () => {
         myStopBeat();
@@ -420,6 +430,13 @@ input[type=number] { width:110px; }
             }
         }, 250);
     };
+    const myLeftText = (myStep, myTotal, myGap) => {
+        if (!myRunIsSong) return '';
+        const myE = myEstimateSong();
+        const myStepS = myStep > 1 ? myGap : (myEstimateStep() || myGap);
+        const myLeft = (myTotal - myStep) * myStepS + (myE ? myE.after : 0);
+        return myLeft < 1 ? '' : '. About ' + myTimeText(myLeft) + ' left' + (myE ? '' : ', plus turning it into sound');
+    };
     const myProgress = (myStage, myStep, myTotal) => {
         const myNow = performance.now();
         const myGap = myLast.t ? (myNow - myLast.t) / 1000 : 0;
@@ -429,15 +446,72 @@ input[type=number] { width:110px; }
         }
         if (myStage === 'denoise' && myStep !== undefined) {
             myRunSteps.push(myGap);
+            if (myStep === 1) myRunBefore = Math.max(0, (myNow - myT0) / 1000 - myGap);
+            myLastStepAt = myNow;
             myLog('Step ' + myStep + ' of ' + myTotal + ': ' + myGap.toFixed(2) + ' s' + (myStep === 1 ? ' (includes first-run set-up such as program compiling)' : ''), myGap > 1.5 ? 'my-bad' : '');
-            myEl('myGenStatus').textContent = 'Composing: step ' + myStep + ' of ' + myTotal + ' (' + myGap.toFixed(1) + ' s for the last step)';
+            myEl('myGenStatus').textContent = 'Composing: step ' + myStep + ' of ' + myTotal + ' (' + myGap.toFixed(1) + ' s for the last step)' + myLeftText(myStep, myTotal, myGap);
         } else {
             myEl('myGenStatus').textContent = 'Stage: ' + myStage;
         }
         myLast = { stage: myStage, step: myStep || 0, t: myNow };
         myCrumb('running');
     };
-    const myEstimateStep = () => { const myPer = mySecPerCost || myProbePer; return myPer ? myCostOf(myReadSettings()) * myPer : 0; };
+    // Time estimates learned from finished songs on this GPU, kept in this browser only.
+    const MY_TIMES = 'mySongTimesV009';
+    const myTimeKey = () => [myAdapterLabel, MY_LIB_URL.split('@').pop(), myBlocked().join('+')].join('|');
+    const myAllTimes = () => { try { const myList = JSON.parse(localStorage.getItem(MY_TIMES)); return Array.isArray(myList) ? myList : []; } catch (myErr) { return []; } };
+    const myTimes = () => { const myKey = myTimeKey(); return myAllTimes().filter((myT) => myT.key === myKey && myT.seconds > 0 && myT.step > 0); };
+    const myMedian = (myList) => { const myS = myList.slice().sort((myA, myB) => myA - myB); const myM = Math.floor(myS.length / 2); return myS.length % 2 ? myS[myM] : (myS[myM - 1] + myS[myM]) / 2; };
+    // One value per song length (median of its last 3 songs), shortest first.
+    const myPoints = (myList, myField) => {
+        const myBy = {};
+        myList.forEach((myT) => { (myBy[myT.seconds] = myBy[myT.seconds] || []).push(myT[myField]); });
+        return Object.keys(myBy).map((myS) => ({ x: Number(myS), y: Math.max(0.001, myMedian(myBy[myS].slice(-3))) })).sort((myA, myB) => myA.x - myB.x);
+    };
+    // Straight line on log scales between the nearest measured lengths. With one length, assume time grows in step with length.
+    const myAtLength = (myPts, myX) => {
+        if (!myPts.length) return 0;
+        const mySame = myPts.find((myP) => myP.x === myX);
+        if (mySame) return mySame.y;
+        if (myPts.length === 1) return myPts[0].y * myX / myPts[0].x;
+        let myI = myPts.findIndex((myP) => myP.x > myX);
+        if (myI < 1) myI = myI === 0 ? 1 : myPts.length - 1;
+        const myA = myPts[myI - 1], myB = myPts[myI];
+        const mySlope = Math.min(2, Math.max(0, Math.log(myB.y / myA.y) / Math.log(myB.x / myA.x)));
+        return myA.y * Math.pow(myX / myA.x, mySlope);
+    };
+    const myTimeText = (mySec) => { const myR = Math.max(1, Math.round(mySec)); return myR < 60 ? myR + ' s' : Math.floor(myR / 60) + ' min ' + (myR % 60) + ' s'; };
+    const myEstimateSong = () => {
+        const myAll = myTimes(), myMode = myEl('myMode').value, mySec = myReadSettings().seconds;
+        const mySameMode = myAll.filter((myT) => myT.mode === myMode);
+        if (!mySameMode.length) return null;
+        const myStepS = myAtLength(myPoints(myAll, 'step'), mySec);
+        const myAfter = myAtLength(myPoints(mySameMode, 'after'), mySec);
+        const myBefore = myMedian(mySameMode.slice(-3).map((myT) => myT.before));
+        return { total: myBefore + myStepS * MY_STEPS + myAfter, after: myAfter, songs: mySameMode.length, exact: mySameMode.some((myT) => myT.seconds === mySec) };
+    };
+    const myShowEstimate = () => {
+        const myE = myEstimateSong(), myStepS = myEstimateStep();
+        let myText = 'Time estimate: make one song and the page will learn how fast this GPU is.';
+        if (myE) myText = 'Time estimate: about ' + myTimeText(myE.total) + ' (from ' + myE.songs + (myE.songs === 1 ? ' song' : ' songs') + ' on this GPU in this memory mode' + (myE.exact ? '' : ', none at this length yet') + ').';
+        else if (myStepS) myText = 'Time estimate: the ' + MY_STEPS + ' steps should take very roughly ' + myTimeText(myStepS * MY_STEPS) + ', plus loading and the final sound. It improves after your first song in this memory mode.';
+        myEl('myTimeEstimate').textContent = myText;
+    };
+    const mySaveTimes = () => {
+        if (myRunSteps.length < 2 || myRunBefore < 0) return;
+        const myRest = myRunSteps.slice(1);
+        const myEntry = { key: myTimeKey(), mode: myEl('myMode').value, seconds: myRunSeconds, step: myRest.reduce((myA, myB) => myA + myB, 0) / myRest.length, before: myRunBefore, after: (performance.now() - myLastStepAt) / 1000 };
+        try { localStorage.setItem(MY_TIMES, JSON.stringify(myAllTimes().concat(myEntry).slice(-60))); } catch (myErr) {}
+        myShowEstimate();
+    };
+    const myEstimateStep = () => {
+        const myReal = myAtLength(myPoints(myTimes(), 'step'), myReadSettings().seconds);
+        if (myReal) return myReal;
+        const myPer = mySecPerCost || myProbePer;
+        return myPer ? myCostOf(myReadSettings()) * myPer : 0;
+    };
+    // True when a finished song on this GPU already ran steps about this long, so the time-out warning adds nothing.
+    const myStepProven = (myEst) => myTimes().some((myT) => myT.step >= myEst * 0.8);
     const myNoteSpeed = () => {
         if (myRunSteps.length < 2) return;
         const myRest = myRunSteps.slice(1);
@@ -446,7 +520,7 @@ input[type=number] { width:110px; }
     const myLogRunStart = (myText) => {
         myLog(myText + ' | pipeline #' + myEpoch + ' | memory mode ' + myEl('myMode').value + ' | hidden GPU features: ' + (myBlocked().join(', ') || 'none'));
         const myEst = myEstimateStep();
-        if (myEst) myLog('Rough estimate for one step with these settings: ' + myEst.toFixed(1) + ' s (an estimate from an earlier measurement, not a promise; the Windows limit is about 2 s)', myEst > 1.5 ? 'my-bad' : '');
+        if (myEst && !myStepProven(myEst)) myLog('Rough estimate for one step with these settings: ' + myEst.toFixed(1) + ' s (an estimate from an earlier measurement, not a promise; the Windows limit is about 2 s)', myEst > 1.5 ? 'my-bad' : '');
         myCrumb('running');
         myStartBeat();
     };
@@ -620,10 +694,11 @@ input[type=number] { width:110px; }
                 myIters *= 2;
             }
             const myGflops = (myCount * myIters * 4) / (myMs / 1000) / 1e9;
-            myProbePer = 1 / (myGflops * 1e9 * 0.3);
+            myProbePer = 1 / (myGflops * 1e9 * 1.5);
             const myEst = myEstimateStep();
-            myLog('GPU speed test: about ' + myGflops.toFixed(0) + ' GFLOPS in a simple float32 loop (one job of ' + myMs.toFixed(0) + ' ms). Real model programs usually reach well under half of that (assumed 30%, unverified).' + (myEst ? ' Rough estimate for one step with the current settings: ' + myEst.toFixed(1) + ' s.' : ''), 'my-good');
+            myLog('GPU speed test: about ' + myGflops.toFixed(0) + ' GFLOPS in a simple float32 loop (one job of ' + myMs.toFixed(0) + ' ms). The step estimate from this test is a rough guess, scaled from real songs on one card (Tesla M40). It improves after your first song.' + (myEst ? ' Rough estimate for one step with the current settings: ' + myEst.toFixed(1) + ' s.' : ''), 'my-good');
             myEl('myDiagStatus').textContent = 'Speed test: about ' + myGflops.toFixed(0) + ' GFLOPS.' + (myEst ? ' Estimated step with current settings: ' + myEst.toFixed(1) + ' s (rough).' : '');
+            myShowEstimate();
             if (myLostText) myLog('The device was lost during the speed test: ' + myLostText, 'my-bad');
         } catch (myErr) {
             myLog('Speed test failed: ' + myErr.message + (myLostText ? ' | device lost: ' + myLostText : ''), 'my-bad');
@@ -650,6 +725,7 @@ input[type=number] { width:110px; }
             myAdapterLabel = [myI.vendor, myI.architecture, myI.description].filter(Boolean).join(' ') || 'unknown';
             const myText = myAdapterLabel + ', max buffer ' + (myAdapter.limits.maxBufferSize / 1e9).toFixed(1) + ' GB' + (navigator.deviceMemory ? ', RAM reported ' + navigator.deviceMemory + ' GB (browsers cap this at 8)' : '');
             myEl('myGpuInfo').textContent = 'GPU: ' + myText;
+            myShowEstimate();
             myLog('GPU: ' + myText + (myAdapterFeatures.includes(MY_MATRIX) ? ' | experimental subgroup-matrix feature is available' : ''));
         } catch (myErr) { myLog('GPU info failed: ' + myErr.message, 'my-bad'); }
     };
@@ -663,7 +739,7 @@ input[type=number] { width:110px; }
             const myMine = myEpoch;
             if (myAsked.length) myLog('GPU device created for pipeline #' + myMine + '. Features: ' + (Array.from(myDev.features).join(', ') || 'none') + (myHidden.length ? ' | hidden by the page options: ' + myHidden.join(', ') : ''));
             myDev.lost.then((myInfo) => myOnLost(myInfo, myMine));
-            myDev.addEventListener('uncapturederror', (myE) => myLog('WebGPU error: ' + (myE.error && myE.error.constructor ? myE.error.constructor.name : '') + ' ' + String(myE.error && myE.error.message).slice(0, 300), 'my-bad'));
+            myDev.addEventListener('uncapturederror', (myE) => { myRunErrors++; myLog('WebGPU error: ' + (myE.error && myE.error.constructor ? myE.error.constructor.name : '') + ' ' + String(myE.error && myE.error.message).slice(0, 300), 'my-bad'); });
             return myDev;
         };
     }
@@ -682,7 +758,7 @@ input[type=number] { width:110px; }
             }
         } catch (myErr) { myLog('Cache listing failed: ' + myErr.message, 'my-bad'); }
         try {
-            if (indexedDB.databases) for (const myDb of await indexedDB.databases()) myStoreItems.push({ kind: 'indexeddb', name: myDb.name, info: 'IndexedDB database' });
+            if (indexedDB.databases) for (const myDb of await indexedDB.databases()) myStoreItems.push({ kind: 'indexeddb', name: myDb.name, info: myDb.name === MY_SONG_DB ? 'your saved songs (deleting this removes them all)' : 'IndexedDB database' });
         } catch (myErr) {}
         try {
             const myDir = await navigator.storage.getDirectory();
@@ -788,6 +864,7 @@ input[type=number] { width:110px; }
         myData.myHideSubgroups = myEl('myHideSubgroups').checked;
         myData.myHideF16 = myEl('myHideF16').checked;
         try { localStorage.setItem(MY_KEY, JSON.stringify(myData)); } catch (myErr) {}
+        myShowEstimate();
     };
 
     const myRestore = () => {
@@ -901,6 +978,7 @@ input[type=number] { width:110px; }
 
     const myIsRecoverable = (myMsg) => /device|DXGI|ERR_CACHE|Failed to fetch|network|NetworkError|load failed|stalled|TimeoutError|delivered nothing/i.test(myMsg);
 
+    const myPeakOf = (mySamples) => { let myPeak = 0; for (let myI = 0; myI < mySamples.length; myI++) { const myV = Math.abs(mySamples[myI]); if (myV > myPeak) myPeak = myV; } return myPeak; };
     const myRunOnce = async () => {
         mySetPill('checking', 'Generating...');
         myBeginRun();
@@ -917,18 +995,24 @@ input[type=number] { width:110px; }
         if (myEl('myBpm').value) myOptions.bpm = Number(myEl('myBpm').value);
         if (myEl('myKey').value) myOptions.keyscale = myEl('myKey').value;
         if (myEl('myTimeSig').value) myOptions.timesignature = myEl('myTimeSig').value;
+        myRunIsSong = true;
+        const mySettings = mySongFields();
         myLogRunStart('Generate started: ' + myEl('myDuration').value + ' s, seed ' + mySeed);
         let myAudios;
         try { myAudios = (await myPipe(myOptions)).audios; } finally { myStopBeat(); }
         const mySeconds = ((performance.now() - myT0) / 1000).toFixed(1);
-        myAddSong(myAudios[0].toBlob(), mySeed, mySeconds);
+        const myPeak = myPeakOf(myAudios[0].audio);
+        if (!(myPeak > 0.001)) throw new Error('The song came out silent' + (myRunErrors ? ' after ' + myRunErrors + ' WebGPU error(s), often because the GPU ran out of memory. Close other GPU pages, or unload the model and try the Low memory mode' : ''));
+        if (myRunErrors) myLog(myRunErrors + ' WebGPU error(s) happened during this song, so it may be damaged. Its time is not used for estimates.', 'my-bad');
+        else mySaveTimes();
         myEndRun(mySeconds);
+        await myAddSong(myAudios[0].toBlob(), mySeconds, mySettings);
     };
 
     window.myGenerate = async () => {
         if (!myPipe || myBusy) return;
         const myEst = myEstimateStep();
-        if (myEst > 1.8 && !confirm('Rough estimate: one step takes about ' + myEst.toFixed(1) + ' s with these settings. Windows stops the GPU after about 2 s for one piece of work, so it may hang. Continue anyway? (Cancel, then try "Find safe ' + MY_UNIT + '".)')) return;
+        if (myEst > 1.8 && !myStepProven(myEst) && !confirm('Rough estimate: one step takes about ' + myEst.toFixed(1) + ' s with these settings. Windows stops the GPU after about 2 s for one piece of work, so it may hang. Continue anyway? (Cancel, then try "Find safe ' + MY_UNIT + '".)')) return;
         myBusy = true; myAbort = new AbortController(); mySetButtons();
         const myMax = Number(myEl('myRetries').value) || 0;
         for (let myTry = 0; myTry <= myMax; myTry++) {
@@ -970,16 +1054,132 @@ input[type=number] { width:110px; }
         myBusy = false; myAbort = null; mySetButtons(); myShowStorage();
     };
 
-    const myAddSong = (myBlob, mySeed, mySeconds) => {
-        mySongCount++;
-        const myUrl = URL.createObjectURL(myBlob);
-        const myTitle = 'Song ' + mySongCount + ' — ' + myEl('myDuration').value + ' s, seed ' + mySeed + ', made in ' + mySeconds + ' s — ' + myEl('myPrompt').value;
-        const myHtml = '<div class="my-song"><div class="my-song-title">' + myEsc(myTitle) + '</div>'
-            + '<audio controls src="' + myUrl + '"></audio>'
-            + '<a class="my-btn my-btn-green my-btn-sm" href="' + myUrl + '" download="song-' + mySongCount + '-seed-' + mySeed + '.wav">Download WAV</a></div>';
+    // Reads the library's 32-bit float WAV back into samples.
+    const myReadWav = async (myBlob) => {
+        const myBuf = await myBlob.arrayBuffer(), myView = new DataView(myBuf);
+        const myTag = (myAt) => String.fromCharCode(...new Uint8Array(myBuf, myAt, 4));
+        let myAt = 12, myFmt = null;
+        while (myAt + 8 <= myBuf.byteLength) {
+            const mySize = myView.getUint32(myAt + 4, true);
+            if (myTag(myAt) === 'fmt ') myFmt = { channels: myView.getUint16(myAt + 10, true), rate: myView.getUint32(myAt + 12, true), bits: myView.getUint16(myAt + 22, true) };
+            if (myTag(myAt) === 'data') {
+                if (!myFmt || myFmt.bits !== 32) throw new Error('unexpected WAV format');
+                return { ...myFmt, samples: new Float32Array(myBuf.slice(myAt + 8, myAt + 8 + mySize)) };
+            }
+            myAt += 8 + mySize + (mySize % 2);
+        }
+        throw new Error('no audio in the WAV');
+    };
+    const myMakeMp3 = async (myBlob, myOnProgress) => {
+        const { Mp3Encoder } = await import(MY_MP3_URL);
+        const myWav = await myReadWav(myBlob);
+        const myStereo = myWav.channels === 2;
+        const myEnc = new Mp3Encoder(myStereo ? 2 : 1, myWav.rate, 192);
+        const myFrames = Math.floor(myWav.samples.length / myWav.channels), myChunk = 1152 * 40, myParts = [];
+        const myInt = (myV) => Math.round(Math.max(-1, Math.min(1, myV)) * 32767);
+        for (let myStart = 0; myStart < myFrames; myStart += myChunk) {
+            const myLen = Math.min(myChunk, myFrames - myStart), myLeft = new Int16Array(myLen), myRight = new Int16Array(myLen);
+            for (let myI = 0; myI < myLen; myI++) {
+                const myPos = (myStart + myI) * myWav.channels;
+                myLeft[myI] = myInt(myWav.samples[myPos]);
+                if (myStereo) myRight[myI] = myInt(myWav.samples[myPos + 1]);
+            }
+            const myOut = myStereo ? myEnc.encodeBuffer(myLeft, myRight) : myEnc.encodeBuffer(myLeft);
+            if (myOut.length) myParts.push(new Uint8Array(myOut));
+            myOnProgress((myStart + myLen) / myFrames);
+            await myNap(0);
+        }
+        const myEnd = myEnc.flush();
+        if (myEnd.length) myParts.push(new Uint8Array(myEnd));
+        return new Blob(myParts, { type: 'audio/mpeg' });
+    };
+
+    // Saved songs: the MP3 and its settings, in this browser's IndexedDB. Nothing is uploaded.
+    const mySongStore = (myMode, myRun) => new Promise((myOk, myNo) => {
+        const myOpen = indexedDB.open(MY_SONG_DB, 1);
+        myOpen.onupgradeneeded = () => myOpen.result.createObjectStore('songs', { keyPath: 'id', autoIncrement: true });
+        myOpen.onerror = () => myNo(myOpen.error);
+        myOpen.onsuccess = () => {
+            const myDb = myOpen.result, myTx = myDb.transaction('songs', myMode), myReq = myRun(myTx.objectStore('songs'));
+            myTx.oncomplete = () => { myDb.close(); myOk(myReq.result); };
+            myTx.onerror = myTx.onabort = () => { myDb.close(); myNo(myTx.error || myReq.error); };
+        };
+    });
+    const mySongFields = () => { const myOut = {}; MY_FIELDS.forEach((myId) => { myOut[myId] = myEl(myId).value; }); return myOut; };
+    const myButton = (myText, myStyle, myRun) => { const myB = document.createElement('button'); myB.type = 'button'; myB.className = 'my-btn my-btn-sm ' + myStyle; myB.textContent = myText; myB.addEventListener('click', myRun); return myB; };
+    const mySaveLink = (myText, myUrl, myName) => { const myA = document.createElement('a'); myA.className = 'my-btn my-btn-green my-btn-sm'; myA.href = myUrl; myA.download = myName; myA.textContent = myText; return myA; };
+    const mySongCard = (mySong) => {
+        const myCard = document.createElement('div'), mySet = mySong.settings, myTitle = document.createElement('div');
+        myCard.className = 'my-song';
+        myTitle.className = 'my-song-title';
+        myTitle.textContent = new Date(mySong.at).toLocaleString() + ' · ' + mySet.myDuration + ' s, seed ' + mySet.mySeed + ', made in ' + mySong.madeIn + ' s · ' + mySet.myPrompt;
+        const myPlayer = document.createElement('audio');
+        myPlayer.controls = true;
+        const myRow = document.createElement('div'), myNote = document.createElement('span');
+        myRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:6px;';
+        myNote.className = 'my-note'; myNote.style.margin = '0';
+        const myWords = document.createElement('details'), mySum = document.createElement('summary'), myPre = document.createElement('pre');
+        mySum.textContent = 'Lyrics and settings';
+        myPre.style.cssText = 'white-space:pre-wrap;font:inherit;font-size:0.75rem;';
+        myPre.textContent = [mySet.myBpm && mySet.myBpm + ' BPM', mySet.myKey, mySet.myTimeSig && 'time signature ' + mySet.myTimeSig, 'language ' + mySet.myLang].filter(Boolean).join(', ') + '\n\n' + (mySet.myLyrics || '(no lyrics)');
+        myWords.append(mySum, myPre);
+        const myReuse = myButton('Use these settings', '', () => {
+            MY_FIELDS.forEach((myId) => { if (mySet[myId] !== undefined) myEl(myId).value = mySet[myId]; });
+            window.mySave();
+            myNote.textContent = 'Settings copied to the form above.';
+        });
+        let myAsked = false;
+        const myDelete = myButton('Delete', '', async () => {
+            if (!myAsked) { myAsked = true; myDelete.textContent = 'Really delete?'; setTimeout(() => { myAsked = false; myDelete.textContent = 'Delete'; }, 4000); return; }
+            try { if (mySong.id !== undefined) await mySongStore('readwrite', (myS) => myS.delete(mySong.id)); } catch (myErr) { myNote.textContent = 'Could not delete: ' + myErr.message; return; }
+            myCard.querySelectorAll('a[href^="blob:"]').forEach((myA) => URL.revokeObjectURL(myA.href));
+            myCard.remove(); mySongsEmpty();
+        });
+        myRow.append(myReuse, myDelete, myNote);
+        myCard.append(myTitle, myPlayer, myRow, myWords);
+        const mySetFile = (myBlob) => {
+            const myUrl = URL.createObjectURL(myBlob), myExt = myBlob.type === 'audio/mpeg' ? 'mp3' : 'wav';
+            const myTime = myPlayer.currentTime, myOn = !myPlayer.paused;
+            if (!myPlayer.src) myPlayer.src = myUrl;
+            else if (!myOn && !myTime) myPlayer.src = myUrl;
+            myRow.prepend(mySaveLink('Download ' + myExt.toUpperCase(), myUrl, 'song-' + new Date(mySong.at).toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-') + '-seed-' + mySet.mySeed + '.' + myExt));
+        };
+        return { card: myCard, note: myNote, setFile: mySetFile };
+    };
+    const mySongsEmpty = () => {
         const myBox = myEl('mySongs');
-        if (mySongCount === 1) myBox.innerHTML = '';
-        myBox.insertAdjacentHTML('afterbegin', myHtml);
+        if (!myBox.querySelector('.my-song')) myBox.innerHTML = '<div class="my-note">No songs yet.</div>';
+    };
+    const myShowSong = (mySong) => {
+        const myBox = myEl('mySongs'), myUi = mySongCard(mySong);
+        if (!myBox.querySelector('.my-song')) myBox.innerHTML = '';
+        myBox.prepend(myUi.card);
+        return myUi;
+    };
+    const myAddSong = async (myWav, mySeconds, mySettings) => {
+        const mySong = { at: Date.now(), madeIn: mySeconds, settings: mySettings };
+        const myUi = myShowSong(mySong);
+        myUi.setFile(myWav);
+        let myFile = myWav;
+        try {
+            myFile = await myMakeMp3(myWav, (myP) => { myUi.note.textContent = 'Making MP3: ' + Math.round(myP * 100) + '%'; });
+            myUi.setFile(myFile);
+        } catch (myErr) { myLog('MP3 failed: ' + myErr.message + '. The WAV is saved instead.', 'my-bad'); }
+        const mySize = (myFile.size / 1e6).toFixed(1) + ' MB ' + (myFile === myWav ? 'WAV' : 'MP3');
+        try {
+            mySong.id = await mySongStore('readwrite', (myS) => myS.add({ ...mySong, file: myFile }));
+            myUi.note.textContent = 'Saved in this browser (' + mySize + ').';
+            myLog('Song saved in this browser: ' + mySize + ' (the WAV is ' + (myWav.size / 1e6).toFixed(1) + ' MB)', 'my-good');
+        } catch (myErr) {
+            myUi.note.textContent = 'Not saved in this browser: ' + myErr.message + '. Download it before closing the page.';
+            myLog('Song not saved: ' + myErr.message, 'my-bad');
+        }
+    };
+    const myShowSavedSongs = async () => {
+        try {
+            const mySongs = await mySongStore('readonly', (myS) => myS.getAll());
+            mySongs.forEach((mySong) => { const { file, ...myRest } = mySong; myShowSong(myRest).setFile(file); });
+        } catch (myErr) { myLog('Saved songs could not be read: ' + myErr.message, 'my-bad'); }
     };
 
     const myInit = () => {
@@ -989,6 +1189,7 @@ input[type=number] { width:110px; }
         myShowGpu();
         myShowStorage();
         myShowCrumb();
+        myShowSavedSongs();
         mySetButtons();
         if (!navigator.gpu) {
             mySetPill('offline', 'No WebGPU');
